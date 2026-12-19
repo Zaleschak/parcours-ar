@@ -1,6 +1,6 @@
-import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.9';
-import { findeRahmen, entzerre, helligkeitAusgleich } from './foto.js?v=2026-12-19.9';
-import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.9';
+import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.10';
+import { findeRahmen, entzerre, helligkeitAusgleich } from './foto.js?v=2026-12-19.10';
+import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.10';
 
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 let THREE = null;
@@ -14,6 +14,11 @@ const SPEICHER = 'parcours-ar-v1';
 let daten = { plaene: {}, zuletzt: null };
 try { daten = JSON.parse(localStorage.getItem(SPEICHER)) || daten; } catch { /* leer */ }
 let plan = null, bildEl = null, auswahl = null;
+// feste Hallen-Referenzpunkte für alle Pläne
+daten.halle = daten.halle || { A: [0, 0], B: [36, 0], textA: '', textB: '' };
+function halleSpeichern() { try { localStorage.setItem(SPEICHER, JSON.stringify(daten)); } catch { /* voll */ } }
+// gültige Referenzpunkte für den aktuellen Plan
+function ref() { return plan && plan.eigeneRef ? { ...plan.ref, textA: '', textB: '' } : daten.halle; }
 
 function speichern() {
   if (!plan) return;
@@ -161,6 +166,12 @@ function zeichne() {
     for (let y = 0; y <= plan.feldH; y++) { const a = v.zuC([0, y]), b = v.zuC([plan.feldB, y]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
   }
   const s = v.k * (plan.bild?.sx || 40);
+  // Referenzmarken A/B
+  { const R = ref(); for (const [n, p, f] of [['A', R.A, '#d50000'], ['B', R.B, '#2962ff']]) {
+    const c = v.zuC(p); ctx.fillStyle = f; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr;
+    ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(c[0] - 8 * dpr, c[1] - 16 * dpr); ctx.lineTo(c[0] + 8 * dpr, c[1] - 16 * dpr); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${10 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(n, c[0], c[1] - 10 * dpr);
+  } }
   for (const g of plan.geraete) {
     const sel = g.id === auswahl, pts = g.pts.map(v.zuC);
     ctx.strokeStyle = sel ? '#fbc02d' : (TYPEN[g.typ]?.farbe || '#999');
@@ -360,6 +371,7 @@ function aufbauAnzeigen() {
   if (!plan) { $('aufbauTabelle').innerHTML = '<tr><td>Zuerst im Tab „Plan“ einen Plan laden.</td></tr>'; return; }
   $('feldInfo').textContent = `${plan.feldB} × ${plan.feldH} m (${plan.name})`;
   $('refAx').value = plan.ref.A[0]; $('refAy').value = plan.ref.A[1]; $('refBx').value = plan.ref.B[0]; $('refBy').value = plan.ref.B[1];
+  $('eigeneRef').checked = !!plan.eigeneRef; $('eigeneRefFelder').hidden = !plan.eigeneRef;
   const erl = new Set(plan.erledigt);
   const rows = aufbauReihenfolge(plan).map((g, i) => `<tr class="${erl.has(g.id) ? 'erledigt' : ''}">
     <td><input type="checkbox" data-id="${g.id}" ${erl.has(g.id) ? 'checked' : ''}></td><td>${i + 1}.</td><td><strong>${g.nr.join('/') || '–'}</strong></td>
@@ -370,6 +382,18 @@ function aufbauAnzeigen() {
     speichern(); aufbauAnzeigen();
   });
 }
+const zahl = v => parseFloat(String(v).replace(',', '.')) || 0;
+function halleAnzeigen() {
+  const h = daten.halle;
+  $('halleAx').value = h.A[0]; $('halleAy').value = h.A[1]; $('halleBx').value = h.B[0]; $('halleBy').value = h.B[1];
+  $('halleAtext').value = h.textA || ''; $('halleBtext').value = h.textB || '';
+}
+for (const [id, k, i] of [['halleAx', 'A', 0], ['halleAy', 'A', 1], ['halleBx', 'B', 0], ['halleBy', 'B', 1]])
+  $(id).onchange = e => { daten.halle[k][i] = zahl(e.target.value); halleSpeichern(); zeichne(); };
+$('halleAtext').onchange = e => { daten.halle.textA = e.target.value.trim(); halleSpeichern(); };
+$('halleBtext').onchange = e => { daten.halle.textB = e.target.value.trim(); halleSpeichern(); };
+$('eigeneRef').onchange = e => { if (!plan) return; plan.eigeneRef = e.target.checked; speichern(); aufbauAnzeigen(); zeichne(); };
+halleAnzeigen();
 for (const [id, k, i] of [['refAx', 'A', 0], ['refAy', 'A', 1], ['refBx', 'B', 0], ['refBy', 'B', 1]])
   $(id).onchange = e => { if (plan) { plan.ref[k][i] = parseFloat(String(e.target.value).replace(',', '.')) || 0; speichern(); } };
 $('btnZuruecksetzen').onclick = () => { if (plan && confirm('Alle Haken entfernen?')) { plan.erledigt = []; speichern(); aufbauAnzeigen(); } };
@@ -494,8 +518,9 @@ async function starteAR() {
   const phaseAnzeigen = () => {
     knopf.hidden = phase === 'fertig';
     knopf.textContent = phase === 'A' ? 'Punkt A setzen' : 'Punkt B setzen';
-    if (phase === 'A') meldung(`Ring auf Punkt A legen (Plan ${fmt(plan.ref.A[0])} / ${fmt(plan.ref.A[1])}), dann „Punkt A setzen“.`);
-    if (phase === 'B') meldung(`Jetzt Ring auf Punkt B (Plan ${fmt(plan.ref.B[0])} / ${fmt(plan.ref.B[1])}).`);
+    const R = ref(), wo = t => (t ? ` – ${t}` : '');
+    if (phase === 'A') meldung(`Ring auf Marke A legen${wo(R.textA)} (Plan ${fmt(R.A[0])} / ${fmt(R.A[1])}), dann „Punkt A setzen“.`);
+    if (phase === 'B') meldung(`Jetzt Ring auf Marke B${wo(R.textB)} (Plan ${fmt(R.B[0])} / ${fmt(R.B[1])}).`);
     $('arInfo').style.display = phase === 'fertig' ? 'flex' : 'none';
   };
   const auswaehlen = () => { markiere(T, objekte, reihe[idx]?.id, new Set(plan.erledigt)); };
@@ -505,7 +530,7 @@ async function starteAR() {
     const p = new T.Vector3().setFromMatrixPosition(ring.matrix);
     if (phase === 'A') { pA = p; markeA.position.copy(p).setY(p.y + 0.15); markeA.visible = true; phase = 'B'; phaseAnzeigen(); return; }
     const pB = p; markeB.position.copy(p).setY(p.y + 0.15); markeB.visible = true;
-    const [ax, ay] = plan.ref.A, [bx, by] = plan.ref.B;
+    const [ax, ay] = ref().A, [bx, by] = ref().B;
     const th = Math.atan2(pB.z - pA.z, pB.x - pA.x) - Math.atan2(by - ay, bx - ax);
     const c = Math.cos(th), s = Math.sin(th);
     gruppe.rotation.set(0, -th, 0);
