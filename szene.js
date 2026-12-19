@@ -2,7 +2,7 @@
 // Plan-Koordinaten: x = Meter nach rechts, y = Meter nach unten (im Plan).
 // 3D: X = x, Z = y, Y = Höhe. Ein Meter = eine Einheit.
 
-import { TYPEN, KONTAKT, linienLaenge, anlauf, MASSE, tunnelBiegung } from './erkennung.js?v=2026-12-19.7';
+import { TYPEN, KONTAKT, linienLaenge, anlauf, MASSE, tunnelBiegung } from './erkennung.js?v=2026-12-19.8';
 
 function mat(THREE, farbe, opacity = 0.9) {
   return new THREE.MeshBasicMaterial({ color: farbe, transparent: true, opacity, depthWrite: opacity >= 0.9 });
@@ -29,7 +29,7 @@ function laengsGruppe(THREE, p0, p1) {
   return { g, L: Math.hypot(dx, dy) };
 }
 
-// Hürde nach Foto (Aluflügel mit 2 blauen Streifen, freistehende Ständer mit T-Fuß, Stange weiß/blau), Maße nach Reglement.
+// Hürde nach Foto (je Seitenteil: Innensteher mit einem T-Fuß, Aluflügel mit 2 blauen Streifen; Stange weiß/blau), Maße nach Reglement.
 export const HUERDE = { ...MASSE.huerde, rohr: 0.03 };
 function bauHuerde(THREE, L) {
   const H = HUERDE, g = new THREE.Group();
@@ -40,21 +40,19 @@ function bauHuerde(THREE, L) {
   };
   for (const sg of [-1, 1]) {
     const xi = sg * (L / 2 - H.fluegelB), xa = sg * L / 2, unten = H.unten;
-    // Flügelrahmen: innen hoch, Oberkante fällt nach außen ab
-    g.add(rohr(xi, 0, xi, H.fluegelInnen), rohr(xa, 0, xa, H.fluegelAussen), rohr(xi, H.fluegelInnen, xa, H.fluegelAussen), rohr(xi, unten, xa, unten));
-    g.add(box(THREE, alu, 0.03, 0.03, 0.45, xi, 0.015, 0), box(THREE, alu, 0.03, 0.03, 0.45, xa, 0.015, 0)); // Füße
+    // Innensteher (Teil des Seitenteils) mit einem T-Fuß darunter
+    g.add(box(THREE, alu, H.rohr, H.staenderH, H.rohr, xi, H.staenderH / 2, 0));
+    g.add(box(THREE, alu, 0.04, 0.04, H.fussL, xi, 0.02, 0));
+    // Flügel hängt am Innensteher: Oberkante fällt nach außen ab, Außensteher bis knapp zum Boden
+    g.add(rohr(xi, H.fluegelInnen, xa, H.fluegelAussen), rohr(xa, H.fluegelAussen, xa, 0.01), rohr(xi, unten, xa, unten));
     // zwei blaue Streifen
     for (const t of [0.3, 0.7]) {
       const x = xi + (xa - xi) * t, oben = H.fluegelInnen + (H.fluegelAussen - H.fluegelInnen) * t - 0.04;
       g.add(box(THREE, blau, Math.abs(xa - xi) * 0.24, oben - unten - 0.03, 0.01, x, (oben + unten) / 2 + 0.01, 0));
     }
-    // freistehender Ständer mit T-Fuß direkt neben dem Flügel
-    const xs = xi - sg * 0.05;
-    g.add(box(THREE, alu, H.rohr, H.staenderH, H.rohr, xs, H.staenderH / 2, 0));
-    g.add(box(THREE, alu, 0.04, 0.04, H.fussL, xs, 0.02, 0));
   }
   // Stange weiß mit zwei blauen Abschnitten
-  const sl = L - 2 * H.fluegelB - 0.1;
+  const sl = L - 2 * H.fluegelB;
   const st = new THREE.Mesh(new THREE.CylinderGeometry(H.stangeD / 2, H.stangeD / 2, sl, 12), weiss);
   st.rotation.z = Math.PI / 2; st.position.set(0, H.stangeH, 0); g.add(st);
   for (const x of [-sl * 0.25, sl * 0.15]) {
