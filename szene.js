@@ -2,7 +2,7 @@
 // Plan-Koordinaten: x = Meter nach rechts, y = Meter nach unten (im Plan).
 // 3D: X = x, Z = y, Y = Höhe. Ein Meter = eine Einheit.
 
-import { TYPEN, KONTAKT, linienLaenge } from './erkennung.js';
+import { TYPEN, KONTAKT, linienLaenge, anlauf } from './erkennung.js';
 
 function mat(THREE, farbe, opacity = 0.9) {
   return new THREE.MeshBasicMaterial({ color: farbe, transparent: true, opacity, depthWrite: opacity >= 0.9 });
@@ -31,6 +31,19 @@ function laengsGruppe(THREE, p0, p1) {
 
 function box(THREE, m, sx, sy, sz, x, y, z) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); b.position.set(x, y, z); return b;
+}
+
+// flacher Pfeil am Boden von → nach (Plan-Meter)
+function bauPfeil(THREE, von, nach) {
+  const dx = nach[0] - von[0], dy = nach[1] - von[1], L = Math.hypot(dx, dy);
+  const kopf = Math.min(0.45, L * 0.4), schaft = 0.07, kb = 0.25;
+  const sh = new THREE.Shape();
+  sh.moveTo(0, -schaft); sh.lineTo(L - kopf, -schaft); sh.lineTo(L - kopf, -kb); sh.lineTo(L, 0);
+  sh.lineTo(L - kopf, kb); sh.lineTo(L - kopf, schaft); sh.lineTo(0, schaft); sh.closePath();
+  const geo = new THREE.ShapeGeometry(sh); geo.rotateX(Math.PI / 2);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
+  m.position.set(von[0], 0.03, von[1]); m.rotation.y = -Math.atan2(dy, dx);
+  return m;
 }
 
 export function geraetText(g) {
@@ -99,6 +112,15 @@ export function bauGeraet(THREE, g) {
   const label = beschriftung(THREE, geraetText(g));
   label.position.set(mitte[0], hoehe + 0.6, mitte[1]);
   wurzel.add(label);
+  // Anlauf-Pfeile am Boden: von der Seite, auf der die Nummer im Plan steht
+  for (const n of g.nr || []) {
+    const a = anlauf(g, n); if (!a) continue;
+    const pfeil = bauPfeil(THREE, a.von, a.nach);
+    wurzel.add(pfeil);
+    const nl = beschriftung(THREE, String(n), '#ffeb3b');
+    nl.scale.set(0.6, 0.3, 1); nl.position.set(a.von[0], 0.35, a.von[1]);
+    wurzel.add(nl);
+  }
   wurzel.userData = { id: g.id, mitte: new THREE.Vector3(mitte[0], 0, mitte[1]), label };
   return wurzel;
 }
@@ -152,6 +174,10 @@ export function aufbauReihenfolge(plan) {
 }
 
 export function hinweis(plan, g) {
+  const teile = [hinweisGeraet(plan, g), ...(g.nr || []).map(n => anlauf(g, n)?.text).filter(Boolean)].filter(Boolean);
+  return teile.join(' · ');
+}
+function hinweisGeraet(plan, g) {
   if (g.typ === 'tunnel' && g.unter) {
     const k = plan.geraete.find(x => x.id === g.unter);
     return k ? `liegt unter ${TYPEN[k.typ].name} ${geraetText(k)} – zuerst legen` : '';
@@ -159,7 +185,7 @@ export function hinweis(plan, g) {
   if (KONTAKT.has(g.typ)) {
     const t = plan.geraete.filter(x => x.typ === 'tunnel' && x.unter === g.id);
     if (t.length) return `zuerst Tunnel ${t.map(geraetText).join(', ')} darunter legen`;
-    if (g.typ === 'wippe') return 'Auffahrt = Startpunkt (weißer Punkt im Plan) – Richtung prüfen';
+    if (g.typ === 'wippe' && !(g.nr || []).length) return 'Auffahrt = Startpunkt (weißer Punkt im Plan) – Richtung prüfen';
   }
   if (g.typ === 'tunnel') return `Länge ca. ${linienLaenge(g.pts).toFixed(1).replace('.', ',')} m`;
   if (g.typ === 'slalom') return `${g.anzahl || 12} Stangen`;

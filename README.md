@@ -5,7 +5,7 @@ Web-App für den Parcoursaufbau beim Agility-Turnier: Parcoursplan aus SmarterAg
 **App öffnen:** https://zaleschak.github.io/parcours-ar/
 
 ## Ablauf
-1. **Plan:** Screenshot des Plans laden. Raster, Hürden, Weitsprung, Slalom, Tunnel, A-Wand, Steg, Wippe und Nummern werden erkannt. Orange markierte Geräte prüfen, bei Bedarf antippen und korrigieren.
+1. **Plan:** Screenshot des Plans laden. Raster, Hürden, Weitsprung, Slalom, Tunnel, A-Wand, Steg, Wippe, Nummern und die Anlaufseite (Seite, auf der die Nummer steht) werden erkannt. Orange markierte Geräte prüfen, bei Bedarf antippen und korrigieren.
 2. **Aufbau:** Zwei Punkte in der Halle markieren und als Referenzpunkte A/B eintragen. „AR starten“, Punkt A und B mit dem Ring antippen, danach stehen die Geräte am Boden.
 
 ## Voraussetzungen

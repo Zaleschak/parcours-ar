@@ -1,4 +1,4 @@
-import { erkennePlan, TYPEN, KONTAKT, linienLaenge, abstandPunktLinie } from './erkennung.js';
+import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf } from './erkennung.js';
 import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js';
 
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
@@ -114,7 +114,25 @@ function zeichne() {
     ctx.fillStyle = g.pruefen ? '#ff9800' : (sel ? '#fbc02d' : 'rgba(0,0,0,.75)');
     ctx.fillRect(lx - tw / 2, ly - 9 * dpr, tw, 18 * dpr);
     ctx.fillStyle = sel && !g.pruefen ? '#000' : '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx, ly);
-    if (sel) for (const p of pts) { ctx.fillStyle = '#ffeb3b'; ctx.strokeStyle = '#000'; ctx.beginPath(); ctx.arc(p[0], p[1], 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
+    // Anlauf-Pfeile (Seite der Nummer)
+    for (const n of g.nr) {
+      const a = anlauf(g, n); if (!a) continue;
+      const v1 = v.zuC(a.von), v2 = v.zuC(a.nach), w = Math.atan2(v2[1] - v1[1], v2[0] - v1[0]), k = 9 * dpr;
+      for (const [farbe, breite] of [['#fff', 5 * dpr], [sel ? '#f57f17' : '#1b5e20', 2.5 * dpr]]) {
+        ctx.strokeStyle = farbe; ctx.lineWidth = breite; ctx.beginPath();
+        ctx.moveTo(v1[0], v1[1]); ctx.lineTo(v2[0], v2[1]);
+        ctx.moveTo(v2[0] - k * Math.cos(w - 0.5), v2[1] - k * Math.sin(w - 0.5)); ctx.lineTo(v2[0], v2[1]);
+        ctx.lineTo(v2[0] - k * Math.cos(w + 0.5), v2[1] - k * Math.sin(w + 0.5)); ctx.stroke();
+      }
+    }
+    if (sel) {
+      for (const p of pts) { ctx.fillStyle = '#ffeb3b'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(p[0], p[1], 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
+      for (const n of g.nr) {
+        const q = g.nrPos?.[n]; if (!q) continue; const c = v.zuC(q);
+        ctx.fillStyle = '#ff9800'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(c[0], c[1], 11 * dpr, 0, 7); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#000'; ctx.font = `bold ${11 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(n), c[0], c[1]);
+      }
+    }
   }
 }
 window.addEventListener('resize', zeichne);
@@ -127,7 +145,10 @@ lw.addEventListener('pointerdown', e => {
   const g = plan.geraete.find(g => g.id === auswahl);
   if (g) {
     let bi = -1, bd = 22 * dpr;
+    let bn = null;
     g.pts.forEach((p, i) => { const c = v.zuC(p), d = Math.hypot(c[0] - x, c[1] - y); if (d < bd) { bd = d; bi = i; } });
+    for (const n of g.nr) { const q = g.nrPos?.[n]; if (!q) continue; const c = v.zuC(q), d = Math.hypot(c[0] - x, c[1] - y); if (d < bd) { bd = d; bn = n; } }
+    if (bn !== null) { ziehen = { g, n: bn }; lw.setPointerCapture(e.pointerId); return; }
     if (bi >= 0) { ziehen = { g, i: bi }; lw.setPointerCapture(e.pointerId); return; }
   }
   const m = v.zuM(x, y); let best = null, bd = 0.8;
@@ -137,7 +158,8 @@ lw.addEventListener('pointerdown', e => {
 lw.addEventListener('pointermove', e => {
   if (!ziehen) return;
   const v = ansicht(), [x, y] = zeigerPos(e), m = v.zuM(x, y);
-  ziehen.g.pts[ziehen.i] = [Math.round(m[0] * 20) / 20, Math.round(m[1] * 20) / 20];
+  const q = [Math.round(m[0] * 20) / 20, Math.round(m[1] * 20) / 20];
+  if (ziehen.n !== undefined) ziehen.g.nrPos[ziehen.n] = q; else ziehen.g.pts[ziehen.i] = q;
   zeichne();
 });
 lw.addEventListener('pointerup', () => { if (ziehen) { ziehen.g.pruefen = false; ziehen = null; speichern(); tabelle(); } });
@@ -156,9 +178,30 @@ function bearbeitenAnzeigen() {
 }
 function aenderung(fn) { const g = plan.geraete.find(g => g.id === auswahl); if (!g) return; fn(g); g.pruefen = false; speichern(); zeichne(); tabelle(); bearbeitenAnzeigen(); }
 $('bearbTyp').onchange = e => aenderung(g => { g.typ = e.target.value; if (g.typ === 'tunnel' && g.pts.length < 2) g.pts.push([g.pts[0][0] + 3, g.pts[0][1]]); });
-$('bearbNr').onchange = e => aenderung(g => { g.nr = e.target.value.split(/[^0-9]+/).filter(Boolean).map(Number).sort((a, b) => a - b); });
+$('bearbNr').onchange = e => aenderung(g => {
+  g.nr = e.target.value.split(/[^0-9]+/).filter(Boolean).map(Number).sort((a, b) => a - b);
+  g.nrPos = g.nrPos || {};
+  for (const k of Object.keys(g.nrPos)) if (!g.nr.includes(+k)) delete g.nrPos[k];
+  const a = g.pts[0], b = g.pts[g.pts.length - 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l;
+  g.nr.forEach((n, i) => {
+    if (g.nrPos[n]) return;
+    g.nrPos[n] = LAENGS.has(g.typ) ? [a[0] - (b[0] - a[0]) / l * 0.8 + nx * 0.6, a[1] - (b[1] - a[1]) / l * 0.8 + ny * 0.6]
+      : [(a[0] + b[0]) / 2 + nx * (i % 2 ? -1 : 1), (a[1] + b[1]) / 2 + ny * (i % 2 ? -1 : 1)];
+  });
+});
 $('bearbAnzahl').onchange = e => aenderung(g => { g.anzahl = Math.max(2, +e.target.value || 2); });
-$('bearbUmdrehen').onclick = () => aenderung(g => g.pts.reverse());
+// Richtung umdrehen: Nummern auf die andere Seite bzw. ans andere Ende spiegeln
+$('bearbUmdrehen').onclick = () => aenderung(g => {
+  const a = g.pts[0], b = g.pts[g.pts.length - 1], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l;
+  for (const n of Object.keys(g.nrPos || {})) {
+    const [px, py] = g.nrPos[n], dx = px - mx, dy = py - my;
+    if (LAENGS.has(g.typ)) { const t = dx * ux + dy * uy; g.nrPos[n] = [px - 2 * t * ux, py - 2 * t * uy]; }
+    else { const w = -dx * uy + dy * ux; g.nrPos[n] = [px + 2 * w * uy, py - 2 * w * ux]; }
+  }
+  if (LAENGS.has(g.typ)) g.pts.reverse();
+});
 $('bearbLoeschen').onclick = () => {
   if (!confirm('Gerät löschen?')) return;
   plan.geraete = plan.geraete.filter(g => g.id !== auswahl);

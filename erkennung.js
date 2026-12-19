@@ -15,6 +15,44 @@ export const TYPEN = {
   unbekannt:  { name: 'Unbekannt',  farbe: '#9e9e9e' },
 };
 export const KONTAKT = new Set(['awand', 'steg', 'wippe']);
+// Geräte, die entlang ihrer Achse durchlaufen werden (Nummer steht am Einlauf-Ende)
+export const LAENGS = new Set(['awand', 'steg', 'wippe', 'tunnel', 'weitsprung', 'slalom', 'tisch']);
+
+const RICHTUNG = ['rechts', 'rechts unten', 'unten', 'links unten', 'links', 'links oben', 'oben', 'rechts oben'];
+export function richtungsName(vx, vy) {
+  const a = Math.atan2(vy, vx); // Plan: y nach unten
+  return RICHTUNG[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
+}
+function naechsterPunkt(p, pts) {
+  let best = pts[0], bd = 1e9, seg = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    let t = l2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0; t = Math.max(0, Math.min(1, t));
+    const q = [a[0] + t * dx, a[1] + t * dy], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    if (d < bd) { bd = d; best = q; seg = i; }
+  }
+  return { q: best, seg };
+}
+// Anlauf für Nummer n: von wo kommt der Hund? Liefert Pfeil (von → nach) in Plan-Metern und Text.
+export function anlauf(g, n) {
+  const pos = g.nrPos && g.nrPos[n];
+  if (!pos || !g.pts || g.pts.length < 2) return null;
+  const p = g.pts, f = x => (Math.round(x * 10) / 10).toString().replace('.', ',');
+  if (LAENGS.has(g.typ)) {
+    const a = p[0], b = p[p.length - 1];
+    const amAnfang = Math.hypot(pos[0] - a[0], pos[1] - a[1]) <= Math.hypot(pos[0] - b[0], pos[1] - b[1]);
+    const e = amAnfang ? a : b, nb = amAnfang ? p[1] : p[p.length - 2];
+    let ux = nb[0] - e[0], uy = nb[1] - e[1]; const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
+    return { von: [e[0] - ux * 1.6, e[1] - uy * 1.6], nach: [e[0] - ux * 0.15, e[1] - uy * 0.15],
+      text: `Nr. ${n}: Einlauf am Ende ${f(e[0])} / ${f(e[1])} (Anlauf von ${richtungsName(-ux, -uy)})` };
+  }
+  const { q } = naechsterPunkt(pos, p);
+  let vx = pos[0] - q[0], vy = pos[1] - q[1], l = Math.hypot(vx, vy);
+  if (l < 0.05) { const d = [p[1][0] - p[0][0], p[1][1] - p[0][1]]; vx = -d[1]; vy = d[0]; l = Math.hypot(vx, vy); }
+  vx /= l; vy /= l;
+  return { von: [q[0] + vx * 1.6, q[1] + vy * 1.6], nach: [q[0] + vx * 0.25, q[1] + vy * 0.25],
+    text: `Nr. ${n}: Anlauf von ${richtungsName(vx, vy)}` };
+}
 
 // ---------- Hilfsfunktionen ----------
 function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; }
@@ -460,9 +498,21 @@ export function erkennePlan(img) {
       const d = abstandPunktLinie(nm.pos, g.pts) - halb;
       if (d < bd) { bd = d; best = i; }
     });
-    if (best >= 0 && bd < 2.5) { geraete[best].nr.push(nm.n); if (nm.unsicher) geraete[best].pruefen = true; }
+    if (best >= 0 && bd < 2.5) {
+      const g = geraete[best]; g.nr.push(nm.n);
+      g.nrPos = g.nrPos || {}; g.nrPos[nm.n] = [r2(nm.pos[0]), r2(nm.pos[1])];
+      if (nm.unsicher) g.pruefen = true;
+    }
   }
-  geraete.forEach(g => { g.nr.sort((a, b) => a - b); if (!g.nr.length || g.typ === 'unbekannt' || g.typ === 'wippe') g.pruefen = true; }); // Wippe: Auffahrrichtung prüfen
+  geraete.forEach(g => {
+    g.nr.sort((a, b) => a - b);
+    // Geräte mit Laufrichtung entlang der Achse: Startpunkt = Ende bei der ersten Nummer (z. B. Auffahrt Wippe)
+    if (LAENGS.has(g.typ) && g.nr.length && g.typ !== 'tunnel') {
+      const p = g.nrPos[g.nr[0]], a = g.pts[0], b = g.pts[g.pts.length - 1];
+      if (Math.hypot(p[0] - b[0], p[1] - b[1]) < Math.hypot(p[0] - a[0], p[1] - a[1])) g.pts.reverse();
+    }
+    if (!g.nr.length || g.typ === 'unbekannt') g.pruefen = true;
+  });
 
   // IDs vergeben, "unter"-Verweise in IDs umwandeln
   geraete.forEach((g, i) => { g.id = i + 1; });
