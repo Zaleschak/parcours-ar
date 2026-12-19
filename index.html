@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parcours AR – Hundesportarena</title>
+<style>
+  :root { --grün: #2e7d32; --rand: #ddd; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Roboto, sans-serif; background: #f5f5f5; color: #222; }
+  header { background: var(--grün); color: #fff; padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  header h1 { font-size: 1.15rem; margin: 0; flex: 1; }
+  nav button { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.6); }
+  nav button.aktiv { background: #fff; color: var(--grün); }
+  main { padding: 12px; max-width: 1200px; margin: 0 auto; }
+  button, .btn { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid #bbb; background: #fff; cursor: pointer; display: inline-block; }
+  .primaer { background: var(--grün); color: #fff; border-color: var(--grün); }
+  .zeile { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .klein { font-size: .85rem; color: #555; }
+  input[type=text], input[type=number], select { font: inherit; padding: 7px; border: 1px solid #bbb; border-radius: 6px; }
+  input[type=number] { width: 5.5em; }
+  #leinwandRahmen { background: #fff; border: 1px solid var(--rand); border-radius: 8px; overflow: hidden; }
+  #leinwand { width: 100%; display: block; touch-action: none; }
+  #status { font-size: .9rem; }
+  .fehler { color: #c62828; } .ok { color: var(--grün); }
+  #bearbeiten { background: #fff; border: 2px solid #ffeb3b; border-radius: 8px; padding: 8px 10px; }
+  table { border-collapse: collapse; width: 100%; background: #fff; font-size: .9rem; }
+  th, td { border-bottom: 1px solid #eee; padding: 6px; text-align: left; vertical-align: top; }
+  tr.gewaehlt { background: #fff9c4; } tr.pruefen td:first-child { border-left: 4px solid #ff9800; }
+  tr.erledigt { color: #888; text-decoration: line-through; }
+  .karte { background: #fff; border: 1px solid var(--rand); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .karte h3 { margin: 0 0 6px; font-size: 1rem; }
+  #arOverlay { position: fixed; inset: 0; display: none; pointer-events: none; color: #fff; font-family: system-ui, sans-serif; }
+  #arOverlay.an { display: block; }
+  #arOben { pointer-events: auto; margin: 10px; padding: 10px 12px; background: rgba(0,0,0,.6); border-radius: 10px; }
+  #arMeldung { font-size: 1rem; }
+  #arInfo { font-size: 1.4rem; font-weight: bold; margin-top: 4px; display: flex; align-items: center; gap: 12px; }
+  #arPfeil { font-size: 2.2rem; display: inline-block; transition: transform .1s; }
+  #arUnten { pointer-events: auto; position: absolute; bottom: 0; left: 0; right: 0; padding: 10px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; background: rgba(0,0,0,.45); }
+  #arUnten button { font-size: 1rem; padding: 12px 14px; }
+  #vorschau { position: fixed; inset: 0; background: #222; display: none; }
+  #vorschau.an { display: block; }
+  #vorschau canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  #vorschau .zeile { position: absolute; top: 6px; left: 6px; right: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Parcours AR · Hundesportarena</h1>
+  <nav class="zeile" style="margin:0">
+    <button data-tab="plan" class="aktiv">1 · Plan</button>
+    <button data-tab="aufbau">2 · Aufbau</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-plan">
+    <div class="zeile">
+      <label class="btn primaer">Plan-Bild laden<input type="file" id="dateiBild" accept="image/*" hidden></label>
+      <select id="planAuswahl" title="Gespeicherte Pläne"></select>
+      <button id="btnLoeschen" title="Plan löschen">Löschen</button>
+      <button id="btnExport">Export</button>
+      <label class="btn">Import<input type="file" id="dateiJson" accept=".json,application/json" hidden></label>
+    </div>
+    <div class="zeile">
+      <label>Name <input type="text" id="planName" size="32"></label>
+      <span id="status" class="klein"></span>
+    </div>
+    <div id="leinwandRahmen"><canvas id="leinwand"></canvas></div>
+    <p class="klein">Farbige Linien = erkannte Geräte. Gerät antippen zum Bearbeiten, gelbe Punkte ziehen zum Verschieben. Orange markiert = bitte prüfen.</p>
+    <div id="bearbeiten" hidden>
+      <div class="zeile">
+        <strong id="bearbTitel"></strong>
+        <label>Typ <select id="bearbTyp"></select></label>
+        <label>Nummern <input type="text" id="bearbNr" size="8" placeholder="z. B. 5, 11"></label>
+        <label id="bearbAnzahlL">Anzahl <input type="number" id="bearbAnzahl" min="2" max="24"></label>
+      </div>
+      <div class="zeile">
+        <button id="bearbUmdrehen">Richtung umdrehen</button>
+        <button id="bearbLoeschen">Gerät löschen</button>
+        <button id="bearbFertig" class="primaer">Fertig</button>
+      </div>
+    </div>
+    <div class="zeile">
+      <button id="btnNeu">+ Gerät hinzufügen</button>
+      <button id="btnNeuErkennen">Neu erkennen</button>
+    </div>
+    <table id="geraeteTabelle"></table>
+  </section>
+
+  <section id="tab-aufbau" hidden>
+    <div class="karte">
+      <h3>So funktioniert’s</h3>
+      <ol class="klein" style="margin:0;padding-left:1.2em">
+        <li>In der Halle zwei Punkte am Boden markieren (z. B. zwei Ecken der Parcoursfläche, mit Klebeband).</li>
+        <li>Unten eintragen, wo diese Punkte im Plan liegen (Meter, wie die Rasterzahlen im Plan).</li>
+        <li>„AR starten“, Handy langsam über den Boden schwenken, bis der Ring erscheint. Ring auf Punkt A, „Punkt A setzen“, dann B.</li>
+        <li>Die Geräte erscheinen am Boden. Mit ▶ zum nächsten Gerät, mit ✓ abhaken. Bei Abweichung „Neu ausrichten“.</li>
+      </ol>
+    </div>
+    <div class="karte">
+      <h3>Referenzpunkte</h3>
+      <div class="zeile">Fläche laut Plan: <strong id="feldInfo"></strong></div>
+      <div class="zeile">
+        <span>Punkt A:</span> x <input type="number" id="refAx" step="0.1"> y <input type="number" id="refAy" step="0.1">
+        <span style="margin-left:12px">Punkt B:</span> x <input type="number" id="refBx" step="0.1"> y <input type="number" id="refBy" step="0.1">
+      </div>
+      <p class="klein">x = Meter nach rechts (Zahlen oben im Plan), y = Meter nach unten (Zahlen links). Standard: A = linke obere Ecke, B = rechte obere Ecke der Plan-Fläche. Ist die echte Fläche größer (z. B. 37 m statt 36 m), die Punkte entsprechend verschieben, z. B. A x = −0,5.</p>
+    </div>
+    <div class="zeile">
+      <button id="btnAR" class="primaer">AR starten</button>
+      <button id="btnVorschau">3D-Vorschau</button>
+      <button id="btnZuruecksetzen">Haken zurücksetzen</button>
+      <span id="arStatus" class="klein"></span>
+    </div>
+    <table id="aufbauTabelle"></table>
+  </section>
+</main>
+
+<div id="arOverlay">
+  <div id="arOben">
+    <div id="arMeldung"></div>
+    <div id="arInfo"><span id="arPfeil">⬆</span><span id="arText"></span></div>
+  </div>
+  <div id="arUnten">
+    <button id="arSetzen" class="primaer">Punkt A setzen</button>
+    <button id="arZurueck">◀</button>
+    <button id="arErledigt">✓ steht</button>
+    <button id="arWeiter">▶</button>
+    <button id="arRaster">Raster</button>
+    <button id="arNeu">Neu ausrichten</button>
+    <button id="arEnde">Beenden</button>
+  </div>
+</div>
+
+<div id="vorschau">
+  <canvas id="vorschauLeinwand"></canvas>
+  <div class="zeile"><button id="vorschauZu">Schließen</button><span class="klein" style="color:#ddd">Ziehen = drehen, Mausrad/zwei Finger = Zoom</span></div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,396 @@
+import { erkennePlan, TYPEN, KONTAKT, linienLaenge, abstandPunktLinie } from './erkennung.js';
+import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js';
+
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
+let THREE = null;
+async function ladeThree() { if (!THREE) THREE = await import(THREE_URL); return THREE; }
+
+const $ = id => document.getElementById(id);
+const fmt = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
+const SPEICHER = 'parcours-ar-v1';
+
+// ---------- Zustand & Speicher ----------
+let daten = { plaene: {}, zuletzt: null };
+try { daten = JSON.parse(localStorage.getItem(SPEICHER)) || daten; } catch { /* leer */ }
+let plan = null, bildEl = null, auswahl = null;
+
+function speichern() {
+  if (!plan) return;
+  daten.plaene[plan.name] = plan; daten.zuletzt = plan.name;
+  try { localStorage.setItem(SPEICHER, JSON.stringify(daten)); }
+  catch { status('Speicher voll – bitte alte Pläne löschen oder exportieren.', true); }
+}
+function status(t, fehler = false) { const s = $('status'); s.textContent = t; s.className = 'klein ' + (fehler ? 'fehler' : 'ok'); }
+
+function planAuswahlFuellen() {
+  const sel = $('planAuswahl'); sel.innerHTML = '';
+  const namen = Object.keys(daten.plaene).sort();
+  if (!namen.length) sel.add(new Option('– noch kein Plan –', ''));
+  for (const n of namen) sel.add(new Option(n, n, false, plan && n === plan.name));
+}
+
+function setzePlan(p) {
+  plan = p; auswahl = null;
+  plan.erledigt = plan.erledigt || [];
+  plan.ref = plan.ref || { A: [0, 0], B: [plan.feldB, 0] };
+  $('planName').value = plan.name;
+  bildEl = null;
+  if (plan.bildDaten) { bildEl = new Image(); bildEl.onload = zeichne; bildEl.src = plan.bildDaten; }
+  planAuswahlFuellen(); zeichne(); tabelle(); aufbauAnzeigen(); bearbeitenAnzeigen();
+}
+
+// ---------- Plan-Bild laden & erkennen ----------
+async function bildLaden(datei) {
+  status('Erkenne Plan …');
+  const url = await new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = err; r.readAsDataURL(datei); });
+  const img = new Image(); img.src = url; await img.decode();
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
+  const bildDaten = url.length < 2.5e6 ? url : c.toDataURL('image/jpeg', 0.85);
+  await new Promise(r => setTimeout(r, 30));
+  let erg;
+  try { erg = erkennePlan(ctx.getImageData(0, 0, c.width, c.height)); }
+  catch (e) { status(e.message, true); return; }
+  let name = datei.name.replace(/\.[^.]+$/, '');
+  while (daten.plaene[name] && !confirm(`Plan „${name}“ gibt es schon. Überschreiben?`)) name += ' (neu)';
+  const p = { name, feldB: erg.feldB, feldH: erg.feldH, bild: erg.bild, bildDaten, geraete: erg.geraete, ref: { A: [0, 0], B: [erg.feldB, 0] }, erledigt: [] };
+  setzePlan(p); speichern(); planAuswahlFuellen();
+  const offen = p.geraete.filter(g => g.pruefen).length;
+  status(`${p.geraete.length} Geräte erkannt, Fläche ${p.feldB} × ${p.feldH} m.` + (offen ? ` ${offen} bitte prüfen (orange).` : ' Alles erkannt.'));
+}
+
+async function neuErkennen() {
+  if (!plan?.bildDaten) return status('Kein Bild gespeichert.', true);
+  if (!confirm('Alle Änderungen an den Geräten gehen verloren. Neu erkennen?')) return;
+  const img = new Image(); img.src = plan.bildDaten; await img.decode();
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
+  const erg = erkennePlan(ctx.getImageData(0, 0, c.width, c.height));
+  Object.assign(plan, { feldB: erg.feldB, feldH: erg.feldH, bild: erg.bild, geraete: erg.geraete, erledigt: [] });
+  setzePlan(plan); speichern(); status(`${plan.geraete.length} Geräte erkannt.`);
+}
+
+// ---------- Zeichenfläche ----------
+const lw = $('leinwand');
+function ansicht() {
+  const b = plan?.bild && bildEl ? plan.bild : { x0: 50, y0: 50, sx: 40, sy: 40, w: (plan?.feldB || 36) * 40 + 100, h: (plan?.feldH || 17) * 40 + 100 };
+  const k = lw.width / b.w;
+  return {
+    b, k,
+    zuC: p => [(p[0] * b.sx + b.x0) * k, (p[1] * b.sy + b.y0) * k],
+    zuM: (x, y) => [(x / k - b.x0) / b.sx, (y / k - b.y0) / b.sy],
+  };
+}
+function zeichne() {
+  const dpr = window.devicePixelRatio || 1;
+  const v0 = ansicht();
+  lw.width = Math.round(lw.clientWidth * dpr) || 800;
+  lw.height = Math.round(lw.width * v0.b.h / v0.b.w);
+  const v = ansicht(), ctx = lw.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, lw.width, lw.height);
+  if (!plan) { ctx.fillStyle = '#888'; ctx.font = `${16 * dpr}px sans-serif`; ctx.fillText('Plan-Bild laden (Screenshot aus SmarterAgility)', 20 * dpr, 40 * dpr); return; }
+  if (bildEl && plan.bild) { ctx.globalAlpha = 0.55; ctx.drawImage(bildEl, 0, 0, lw.width, lw.height); ctx.globalAlpha = 1; }
+  else {
+    ctx.strokeStyle = '#ddd'; ctx.lineWidth = 1;
+    for (let x = 0; x <= plan.feldB; x++) { const a = v.zuC([x, 0]), b = v.zuC([x, plan.feldH]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+    for (let y = 0; y <= plan.feldH; y++) { const a = v.zuC([0, y]), b = v.zuC([plan.feldB, y]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+  }
+  const s = v.k * (plan.bild?.sx || 40);
+  for (const g of plan.geraete) {
+    const sel = g.id === auswahl, pts = g.pts.map(v.zuC);
+    ctx.strokeStyle = sel ? '#fbc02d' : (TYPEN[g.typ]?.farbe || '#999');
+    ctx.globalAlpha = 0.85; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(4, s * (g.typ === 'tunnel' ? 0.5 : (KONTAKT.has(g.typ) ? 0.3 : 0.15)));
+    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+    ctx.globalAlpha = 1;
+    // Startpunkt markieren
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#333'; ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath(); ctx.arc(pts[0][0], pts[0][1], 3 * dpr, 0, 7); ctx.fill(); ctx.stroke();
+    // Beschriftung
+    const m = pts[Math.floor((pts.length - 1) / 2)], m2 = pts[Math.ceil((pts.length - 1) / 2)];
+    const lx = (m[0] + m2[0]) / 2, ly = (m[1] + m2[1]) / 2 - 16 * dpr;
+    const txt = geraetText(g);
+    ctx.font = `bold ${12 * dpr}px sans-serif`; const tw = ctx.measureText(txt).width + 8 * dpr;
+    ctx.fillStyle = g.pruefen ? '#ff9800' : (sel ? '#fbc02d' : 'rgba(0,0,0,.75)');
+    ctx.fillRect(lx - tw / 2, ly - 9 * dpr, tw, 18 * dpr);
+    ctx.fillStyle = sel && !g.pruefen ? '#000' : '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx, ly);
+    if (sel) for (const p of pts) { ctx.fillStyle = '#ffeb3b'; ctx.strokeStyle = '#000'; ctx.beginPath(); ctx.arc(p[0], p[1], 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
+  }
+}
+window.addEventListener('resize', zeichne);
+
+let ziehen = null;
+function zeigerPos(e) { const r = lw.getBoundingClientRect(); return [(e.clientX - r.left) * lw.width / r.width, (e.clientY - r.top) * lw.height / r.height]; }
+lw.addEventListener('pointerdown', e => {
+  if (!plan) return;
+  const v = ansicht(), [x, y] = zeigerPos(e), dpr = window.devicePixelRatio || 1;
+  const g = plan.geraete.find(g => g.id === auswahl);
+  if (g) {
+    let bi = -1, bd = 22 * dpr;
+    g.pts.forEach((p, i) => { const c = v.zuC(p), d = Math.hypot(c[0] - x, c[1] - y); if (d < bd) { bd = d; bi = i; } });
+    if (bi >= 0) { ziehen = { g, i: bi }; lw.setPointerCapture(e.pointerId); return; }
+  }
+  const m = v.zuM(x, y); let best = null, bd = 0.8;
+  for (const g2 of plan.geraete) { const d = abstandPunktLinie(m, g2.pts); if (d < bd) { bd = d; best = g2; } }
+  waehle(best ? best.id : null);
+});
+lw.addEventListener('pointermove', e => {
+  if (!ziehen) return;
+  const v = ansicht(), [x, y] = zeigerPos(e), m = v.zuM(x, y);
+  ziehen.g.pts[ziehen.i] = [Math.round(m[0] * 20) / 20, Math.round(m[1] * 20) / 20];
+  zeichne();
+});
+lw.addEventListener('pointerup', () => { if (ziehen) { ziehen.g.pruefen = false; ziehen = null; speichern(); tabelle(); } });
+
+function waehle(id) { auswahl = id; zeichne(); tabelle(); bearbeitenAnzeigen(); }
+
+// ---------- Bearbeiten ----------
+for (const [k, t] of Object.entries(TYPEN)) $('bearbTyp').add(new Option(t.name, k));
+function bearbeitenAnzeigen() {
+  const g = plan?.geraete.find(g => g.id === auswahl);
+  $('bearbeiten').hidden = !g; if (!g) return;
+  $('bearbTitel').textContent = `Gerät ${geraetText(g)}`;
+  $('bearbTyp').value = g.typ; $('bearbNr').value = g.nr.join(', ');
+  $('bearbAnzahlL').hidden = !(g.typ === 'slalom' || g.typ === 'weitsprung');
+  $('bearbAnzahl').value = g.anzahl || (g.typ === 'slalom' ? 12 : 4);
+}
+function aenderung(fn) { const g = plan.geraete.find(g => g.id === auswahl); if (!g) return; fn(g); g.pruefen = false; speichern(); zeichne(); tabelle(); bearbeitenAnzeigen(); }
+$('bearbTyp').onchange = e => aenderung(g => { g.typ = e.target.value; if (g.typ === 'tunnel' && g.pts.length < 2) g.pts.push([g.pts[0][0] + 3, g.pts[0][1]]); });
+$('bearbNr').onchange = e => aenderung(g => { g.nr = e.target.value.split(/[^0-9]+/).filter(Boolean).map(Number).sort((a, b) => a - b); });
+$('bearbAnzahl').onchange = e => aenderung(g => { g.anzahl = Math.max(2, +e.target.value || 2); });
+$('bearbUmdrehen').onclick = () => aenderung(g => g.pts.reverse());
+$('bearbLoeschen').onclick = () => {
+  if (!confirm('Gerät löschen?')) return;
+  plan.geraete = plan.geraete.filter(g => g.id !== auswahl);
+  plan.geraete.forEach(g => { if (g.unter === auswahl) delete g.unter; });
+  speichern(); waehle(null);
+};
+$('bearbFertig').onclick = () => waehle(null);
+$('btnNeu').onclick = () => {
+  if (!plan) return;
+  const id = Math.max(0, ...plan.geraete.map(g => g.id)) + 1, cx = plan.feldB / 2, cy = plan.feldH / 2;
+  plan.geraete.push({ id, typ: 'huerde', pts: [[cx - 1.1, cy], [cx + 1.1, cy]], nr: [], pruefen: true });
+  speichern(); waehle(id);
+};
+$('btnNeuErkennen').onclick = neuErkennen;
+
+// ---------- Tabellen ----------
+function lage(g) {
+  const a = g.pts[0], b = g.pts[g.pts.length - 1];
+  return `${fmt(a[0])} / ${fmt(a[1])} → ${fmt(b[0])} / ${fmt(b[1])}`;
+}
+function tabelle() {
+  const t = $('geraeteTabelle');
+  if (!plan) { t.innerHTML = ''; return; }
+  const rows = aufbauReihenfolge(plan).map(g => `<tr data-id="${g.id}" class="${g.id === auswahl ? 'gewaehlt' : ''} ${g.pruefen ? 'pruefen' : ''}">
+    <td>${g.nr.join('/') || '–'}</td><td>${TYPEN[g.typ]?.name || g.typ}</td><td>${lage(g)}</td><td>${fmt(linienLaenge(g.pts))} m</td><td class="klein">${hinweis(plan, g)}</td></tr>`);
+  t.innerHTML = `<tr><th>Nr.</th><th>Gerät</th><th>Lage in m (x / y) Start → Ende</th><th>Länge</th><th>Hinweis</th></tr>${rows.join('')}`;
+  t.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => waehle(+tr.dataset.id));
+}
+
+function aufbauAnzeigen() {
+  if (!plan) { $('aufbauTabelle').innerHTML = '<tr><td>Zuerst im Tab „Plan“ einen Plan laden.</td></tr>'; return; }
+  $('feldInfo').textContent = `${plan.feldB} × ${plan.feldH} m (${plan.name})`;
+  $('refAx').value = plan.ref.A[0]; $('refAy').value = plan.ref.A[1]; $('refBx').value = plan.ref.B[0]; $('refBy').value = plan.ref.B[1];
+  const erl = new Set(plan.erledigt);
+  const rows = aufbauReihenfolge(plan).map((g, i) => `<tr class="${erl.has(g.id) ? 'erledigt' : ''}">
+    <td><input type="checkbox" data-id="${g.id}" ${erl.has(g.id) ? 'checked' : ''}></td><td>${i + 1}.</td><td><strong>${g.nr.join('/') || '–'}</strong></td>
+    <td>${TYPEN[g.typ]?.name || g.typ}</td><td>${lage(g)}</td><td class="klein">${hinweis(plan, g)}</td></tr>`);
+  $('aufbauTabelle').innerHTML = `<tr><th>✓</th><th></th><th>Nr.</th><th>Gerät</th><th>Lage in m (x / y) Start → Ende</th><th>Hinweis</th></tr>${rows.join('')}`;
+  $('aufbauTabelle').querySelectorAll('input[type=checkbox]').forEach(cb => cb.onchange = () => {
+    const id = +cb.dataset.id; plan.erledigt = cb.checked ? [...new Set([...plan.erledigt, id])] : plan.erledigt.filter(x => x !== id);
+    speichern(); aufbauAnzeigen();
+  });
+}
+for (const [id, k, i] of [['refAx', 'A', 0], ['refAy', 'A', 1], ['refBx', 'B', 0], ['refBy', 'B', 1]])
+  $(id).onchange = e => { if (plan) { plan.ref[k][i] = parseFloat(String(e.target.value).replace(',', '.')) || 0; speichern(); } };
+$('btnZuruecksetzen').onclick = () => { if (plan && confirm('Alle Haken entfernen?')) { plan.erledigt = []; speichern(); aufbauAnzeigen(); } };
+
+// ---------- Verwaltung ----------
+$('dateiBild').onchange = e => { const f = e.target.files[0]; if (f) bildLaden(f); e.target.value = ''; };
+$('planAuswahl').onchange = e => { const p = daten.plaene[e.target.value]; if (p) { setzePlan(p); daten.zuletzt = p.name; speichern(); } };
+$('planName').onchange = e => {
+  if (!plan) return; const neu = e.target.value.trim(); if (!neu || neu === plan.name) return;
+  if (daten.plaene[neu]) { alert('Name schon vergeben.'); e.target.value = plan.name; return; }
+  delete daten.plaene[plan.name]; plan.name = neu; speichern(); planAuswahlFuellen();
+};
+$('btnLoeschen').onclick = () => {
+  if (!plan || !confirm(`Plan „${plan.name}“ löschen?`)) return;
+  delete daten.plaene[plan.name]; plan = null; daten.zuletzt = null;
+  localStorage.setItem(SPEICHER, JSON.stringify(daten));
+  const rest = Object.values(daten.plaene); if (rest.length) setzePlan(rest[0]); else { planAuswahlFuellen(); zeichne(); tabelle(); aufbauAnzeigen(); $('planName').value = ''; }
+};
+$('btnExport').onclick = () => {
+  if (!plan) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(plan, null, 1)], { type: 'application/json' }));
+  a.download = plan.name + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('dateiJson').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const p = JSON.parse(await f.text());
+    if (!Array.isArray(p.geraete) || !p.feldB) throw new Error();
+    p.name = p.name || f.name.replace(/\.json$/, '');
+    setzePlan(p); speichern(); status('Plan importiert.');
+  } catch { status('Datei ist kein gültiger Plan.', true); }
+};
+
+// ---------- Tabs ----------
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('aktiv', x === b));
+  $('tab-plan').hidden = b.dataset.tab !== 'plan'; $('tab-aufbau').hidden = b.dataset.tab !== 'aufbau';
+  if (b.dataset.tab === 'plan') zeichne(); else { aufbauAnzeigen(); arPruefen(); }
+});
+
+async function arPruefen() {
+  const s = $('arStatus');
+  if (!window.isSecureContext) { s.textContent = 'AR braucht eine https-Adresse.'; s.className = 'klein fehler'; return false; }
+  const ok = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-ar').catch(() => false));
+  s.textContent = ok ? 'AR verfügbar.' : 'Kein AR: Chrome auf einem Android-Handy mit „Google Play-Dienste für AR“ nötig. Die Liste und die 3D-Vorschau gehen trotzdem.';
+  s.className = 'klein ' + (ok ? 'ok' : 'fehler');
+  return ok;
+}
+
+// ---------- 3D-Vorschau ----------
+$('btnVorschau').onclick = async () => {
+  if (!plan) return;
+  const T = await ladeThree();
+  const box = $('vorschau'), cv = $('vorschauLeinwand'); box.classList.add('an');
+  const r = new T.WebGLRenderer({ canvas: cv, antialias: true }); r.setPixelRatio(window.devicePixelRatio);
+  const szene = new T.Scene(); szene.background = new T.Color('#263238');
+  const boden = new T.Mesh(new T.PlaneGeometry(plan.feldB, plan.feldH), new T.MeshBasicMaterial({ color: '#4caf50' }));
+  boden.rotation.x = -Math.PI / 2; boden.position.set(plan.feldB / 2, -0.01, plan.feldH / 2); szene.add(boden);
+  const { gruppe, objekte } = bauParcours(T, plan); szene.add(gruppe);
+  markiere(T, objekte, auswahl, new Set(plan.erledigt));
+  const kam = new T.PerspectiveCamera(55, 1, 0.1, 200);
+  const ziel = new T.Vector3(plan.feldB / 2, 0, plan.feldH / 2);
+  let theta = 0, phi = 0.9, radius = Math.max(plan.feldB, plan.feldH) * 1.0, offen = true;
+  const zeiger = new Map(); let pinch = 0;
+  cv.onpointerdown = e => { zeiger.set(e.pointerId, [e.clientX, e.clientY]); cv.setPointerCapture(e.pointerId); };
+  cv.onpointermove = e => {
+    if (!zeiger.has(e.pointerId)) return;
+    const alt = zeiger.get(e.pointerId); zeiger.set(e.pointerId, [e.clientX, e.clientY]);
+    if (zeiger.size === 2) { const [a, b] = [...zeiger.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) radius = Math.min(80, Math.max(3, radius * pinch / d)); pinch = d; return; }
+    theta -= (e.clientX - alt[0]) * 0.008; phi = Math.min(1.5, Math.max(0.15, phi - (e.clientY - alt[1]) * 0.008));
+  };
+  cv.onpointerup = cv.onpointercancel = e => { zeiger.delete(e.pointerId); pinch = 0; };
+  cv.onwheel = e => { e.preventDefault(); radius = Math.min(80, Math.max(3, radius * (1 + Math.sign(e.deltaY) * 0.1))); };
+  const schleife = () => {
+    if (!offen) return;
+    const w = cv.clientWidth, h = cv.clientHeight; if (cv.width !== Math.round(w * r.getPixelRatio())) { r.setSize(w, h, false); kam.aspect = w / h; kam.updateProjectionMatrix(); }
+    kam.position.set(ziel.x + radius * Math.sin(theta) * Math.cos(phi), radius * Math.sin(phi), ziel.z + radius * Math.cos(theta) * Math.cos(phi));
+    kam.lookAt(ziel); r.render(szene, kam); requestAnimationFrame(schleife);
+  };
+  schleife();
+  $('vorschauZu').onclick = () => { offen = false; r.dispose(); box.classList.remove('an'); };
+};
+
+// ---------- AR ----------
+$('btnAR').onclick = async () => {
+  if (!plan) return;
+  if (!await arPruefen()) { alert($('arStatus').textContent); return; }
+  try { await starteAR(); } catch (e) { alert('AR konnte nicht gestartet werden: ' + e.message); }
+};
+
+async function starteAR() {
+  const T = await ladeThree();
+  const overlay = $('arOverlay');
+  const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+  renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local');
+  document.body.appendChild(renderer.domElement);
+  const szene = new T.Scene(), kamera = new T.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 100);
+
+  const session = await navigator.xr.requestSession('immersive-ar', {
+    requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: overlay },
+  });
+  await renderer.xr.setSession(session);
+  overlay.classList.add('an');
+  overlay.addEventListener('beforexrselect', e => e.preventDefault());
+  const viewer = await session.requestReferenceSpace('viewer');
+  const trefferQuelle = await session.requestHitTestSource({ space: viewer });
+
+  const ring = new T.Mesh(new T.RingGeometry(0.1, 0.15, 32).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: 0xffeb3b }));
+  ring.matrixAutoUpdate = false; ring.visible = false; szene.add(ring);
+  const marke = farbe => { const m = new T.Mesh(new T.ConeGeometry(0.08, 0.3, 16), new T.MeshBasicMaterial({ color: farbe })); m.visible = false; szene.add(m); return m; };
+  const markeA = marke(0xff1744), markeB = marke(0x2979ff);
+
+  const { gruppe, objekte, raster } = bauParcours(T, plan);
+  gruppe.visible = false; szene.add(gruppe);
+  const reihe = aufbauReihenfolge(plan);
+  let phase = 'A', pA = null, idx = Math.max(0, reihe.findIndex(g => !plan.erledigt.includes(g.id)));
+
+  const meldung = t => { $('arMeldung').textContent = t; };
+  const knopf = $('arSetzen');
+  const phaseAnzeigen = () => {
+    knopf.hidden = phase === 'fertig';
+    knopf.textContent = phase === 'A' ? 'Punkt A setzen' : 'Punkt B setzen';
+    if (phase === 'A') meldung(`Ring auf Punkt A legen (Plan ${fmt(plan.ref.A[0])} / ${fmt(plan.ref.A[1])}), dann „Punkt A setzen“.`);
+    if (phase === 'B') meldung(`Jetzt Ring auf Punkt B (Plan ${fmt(plan.ref.B[0])} / ${fmt(plan.ref.B[1])}).`);
+    $('arInfo').style.display = phase === 'fertig' ? 'flex' : 'none';
+  };
+  const auswaehlen = () => { markiere(T, objekte, reihe[idx]?.id, new Set(plan.erledigt)); };
+
+  const punktSetzen = () => {
+    if (!ring.visible) { meldung('Noch kein Boden erkannt – Handy langsam über den Boden schwenken.'); return; }
+    const p = new T.Vector3().setFromMatrixPosition(ring.matrix);
+    if (phase === 'A') { pA = p; markeA.position.copy(p).setY(p.y + 0.15); markeA.visible = true; phase = 'B'; phaseAnzeigen(); return; }
+    const pB = p; markeB.position.copy(p).setY(p.y + 0.15); markeB.visible = true;
+    const [ax, ay] = plan.ref.A, [bx, by] = plan.ref.B;
+    const th = Math.atan2(pB.z - pA.z, pB.x - pA.x) - Math.atan2(by - ay, bx - ax);
+    const c = Math.cos(th), s = Math.sin(th);
+    gruppe.rotation.set(0, -th, 0);
+    gruppe.position.set(pA.x - (c * ax - s * ay), (pA.y + pB.y) / 2, pA.z - (s * ax + c * ay));
+    gruppe.visible = true; phase = 'fertig'; phaseAnzeigen(); auswaehlen();
+    const gemessen = Math.hypot(pB.x - pA.x, pB.z - pA.z), soll = Math.hypot(bx - ax, by - ay);
+    meldung(`Ausgerichtet. A–B gemessen ${fmt(gemessen)} m, laut Plan ${fmt(soll)} m.` + (Math.abs(gemessen - soll) > 0.5 ? ' ⚠ Abweichung groß – Punkte prüfen und neu ausrichten.' : ''));
+  };
+  knopf.onclick = punktSetzen;
+  session.addEventListener('select', () => { if (phase !== 'fertig') punktSetzen(); });
+  $('arWeiter').onclick = () => { idx = (idx + 1) % reihe.length; auswaehlen(); };
+  $('arZurueck').onclick = () => { idx = (idx - 1 + reihe.length) % reihe.length; auswaehlen(); };
+  $('arErledigt').onclick = () => {
+    const g = reihe[idx]; if (!g) return;
+    plan.erledigt = plan.erledigt.includes(g.id) ? plan.erledigt.filter(x => x !== g.id) : [...plan.erledigt, g.id];
+    speichern();
+    const naechst = reihe.findIndex((x, i) => i > idx && !plan.erledigt.includes(x.id));
+    if (naechst >= 0) idx = naechst;
+    auswaehlen();
+  };
+  $('arRaster').onclick = () => { raster.visible = !raster.visible; };
+  $('arNeu').onclick = () => { phase = 'A'; gruppe.visible = false; markeA.visible = markeB.visible = false; phaseAnzeigen(); };
+  $('arEnde').onclick = () => session.end();
+  phaseAnzeigen();
+
+  const kamPos = new T.Vector3(), blick = new T.Vector3(), ziel = new T.Vector3();
+  renderer.setAnimationLoop((zeit, frame) => {
+    if (frame) {
+      const treffer = frame.getHitTestResults(trefferQuelle);
+      if (treffer.length) { const pose = treffer[0].getPose(renderer.xr.getReferenceSpace()); ring.visible = !!pose; if (pose) ring.matrix.fromArray(pose.transform.matrix); }
+      else ring.visible = false;
+    }
+    if (phase === 'fertig' && reihe[idx]) {
+      const g = reihe[idx], o = objekte.get(g.id), cam = renderer.xr.getCamera();
+      cam.getWorldPosition(kamPos); cam.getWorldDirection(blick);
+      ziel.copy(o.userData.mitte); gruppe.localToWorld(ziel);
+      const vx = ziel.x - kamPos.x, vz = ziel.z - kamPos.z, d = Math.hypot(vx, vz);
+      const winkel = Math.atan2(blick.x * vz - blick.z * vx, blick.x * vx + blick.z * vz) * 180 / Math.PI;
+      $('arPfeil').style.transform = `rotate(${winkel.toFixed(0)}deg)`;
+      const fertig = plan.erledigt.includes(g.id) ? ' ✓' : '';
+      $('arText').textContent = `${idx + 1}/${reihe.length} · ${TYPEN[g.typ].name} ${g.nr.join('/')}${fertig} · ${fmt(d)} m`;
+      const h = hinweis(plan, g); if (h && $('arMeldung').dataset.id !== String(g.id)) { meldung(h); $('arMeldung').dataset.id = g.id; }
+    }
+    renderer.render(szene, kamera);
+  });
+
+  session.addEventListener('end', () => {
+    renderer.setAnimationLoop(null); trefferQuelle.cancel?.();
+    renderer.dispose(); renderer.domElement.remove(); overlay.classList.remove('an');
+    aufbauAnzeigen();
+  });
+}
+
+// ---------- Start ----------
+planAuswahlFuellen();
+if (daten.zuletzt && daten.plaene[daten.zuletzt]) setzePlan(daten.plaene[daten.zuletzt]); else { zeichne(); tabelle(); aufbauAnzeigen(); }
