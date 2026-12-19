@@ -67,7 +67,7 @@
       <span id="status" class="klein"></span>
     </div>
     <div id="leinwandRahmen"><canvas id="leinwand"></canvas></div>
-    <p class="klein">Farbige Linien = erkannte Geräte. Die Seite, auf der die Nummer steht, ist die Anlaufseite – in AR liegt die Nummer dort am Boden vor dem Gerät. Gerät antippen und ziehen = verschieben, blauer Griff ↻ = drehen (Größe bleibt fest), orange Nummern ziehen = Anlaufseite. Tunnel: Biegung mit dem Regler. Orange markiert = bitte prüfen.</p>
+    <p class="klein">Farbige Linien = erkannte Geräte. Die Seite, auf der die Nummer steht, ist die Anlaufseite – in AR liegt die Nummer dort am Boden vor dem Gerät. Gerät antippen und ziehen = verschieben, blauer Griff ↻ = drehen (Größe bleibt fest), orange Nummern ziehen = Anlaufseite. Tunnel: gelbe Enden ziehen = biegen (Länge bleibt). Orange markiert = bitte prüfen.</p>
     <div id="bearbeiten" hidden>
       <div class="zeile">
         <strong id="bearbTitel"></strong>
@@ -76,9 +76,10 @@
         <label id="bearbAnzahlL">Anzahl <input type="number" id="bearbAnzahl" min="2" max="24"></label>
       </div>
       <div class="zeile" id="bearbTunnel" hidden>
-        <label>Biegung <input type="range" id="bearbBiegung" min="-240" max="240" step="5" style="width:200px"></label>
-        <span id="bearbBiegungW"></span>
+        <span>Tunnel: gelbe Enden ziehen = biegen</span>
+        <span id="bearbBiegungW" class="klein"></span>
         <button id="bearbGerade">Gerade</button>
+        <button id="bearbSeite">Bogen zur anderen Seite</button>
         <span id="bearbTunnelL" class="klein"></span>
       </div>
       <div class="zeile">
@@ -144,7 +145,7 @@
   <div class="zeile"><button id="vorschauZu">Schließen</button><span class="klein" style="color:#ddd">Ziehen = drehen, Mausrad/zwei Finger = Zoom</span></div>
 </div>
 
-<p class="klein" style="text-align:center;color:#999">Version 2026-12-19.5</p>
-<script type="module" src="app.js?v=2026-12-19.5"></script>
+<p class="klein" style="text-align:center;color:#999">Version 2026-12-19.6</p>
+<script type="module" src="app.js?v=2026-12-19.6"></script>
 </body>
 </html>

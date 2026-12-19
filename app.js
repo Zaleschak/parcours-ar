@@ -1,5 +1,5 @@
-import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.5';
-import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.5';
+import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.6';
+import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.6';
 
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 let THREE = null;
@@ -115,9 +115,12 @@ function zeichne() {
     ctx.fillRect(lx - tw / 2, ly - 9 * dpr, tw, 18 * dpr);
     ctx.fillStyle = sel && !g.pruefen ? '#000' : '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx, ly);
     if (sel) {
+      if (g.typ === 'tunnel') for (const q of [g.pts[0], g.pts[g.pts.length - 1]]) {
+        const c = v.zuC(q); ctx.fillStyle = '#ffeb3b'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(c[0], c[1], 10 * dpr, 0, 7); ctx.fill(); ctx.stroke();
+      }
       const dg = v.zuC(drehGriff(g));
-      ctx.fillStyle = '#42a5f5'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(dg[0], dg[1], 10 * dpr, 0, 7); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#fff'; ctx.font = `bold ${13 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('↻', dg[0], dg[1] + dpr);
+      if (g.typ !== 'tunnel') ctx.fillStyle = '#42a5f5'; else ctx.globalAlpha = 0; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(dg[0], dg[1], 10 * dpr, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = `bold ${13 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('↻', dg[0], dg[1] + dpr); ctx.globalAlpha = 1;
       for (const n of g.nr) {
         const q = g.nrPos?.[n]; if (!q) continue; const c = v.zuC(q);
         ctx.fillStyle = '#ff9800'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(c[0], c[1], 11 * dpr, 0, 7); ctx.fill(); ctx.stroke();
@@ -143,9 +146,22 @@ lw.addEventListener('pointerdown', e => {
   const nah = (q, r = 22) => { const c = v.zuC(q); return Math.hypot(c[0] - x, c[1] - y) < r * dpr; };
   let g = plan.geraete.find(g => g.id === auswahl);
   if (g) {
-    const n = g.nr.find(n => g.nrPos?.[n] && nah(g.nrPos[n]));
-    if (n !== undefined) { ziehen = { g, art: 'nummer', n }; lw.setPointerCapture(e.pointerId); return; }
-    if (nah(drehGriff(g))) { ziehen = { g, art: 'drehen', start: m, c: mitteVon(g), alt: kopie(g) }; lw.setPointerCapture(e.pointerId); return; }
+    // nächstgelegenen Griff nehmen (Nummer, Tunnel-Ende oder Drehgriff)
+    const abst = q => { const c = v.zuC(q); return Math.hypot(c[0] - x, c[1] - y); };
+    const griffe = g.nr.filter(n => g.nrPos?.[n]).map(n => ({ art: 'nummer', n, d: abst(g.nrPos[n]) }));
+    if (g.typ === 'tunnel') { griffe.push({ art: 'tunnelende', ende: 0, d: abst(g.pts[0]) }, { art: 'tunnelende', ende: 1, d: abst(g.pts[g.pts.length - 1]) }); }
+    else griffe.push({ art: 'drehen', d: abst(drehGriff(g)) });
+    const gr = griffe.filter(h => h.d < 22 * dpr).sort((a, b) => a.d - b.d)[0];
+    if (gr) {
+      if (gr.art === 'nummer') ziehen = { g, art: 'nummer', n: gr.n };
+      else if (gr.art === 'drehen') ziehen = { g, art: 'drehen', start: m, c: mitteVon(g), alt: kopie(g) };
+      else {
+        const a = g.pts[0], b = g.pts[g.pts.length - 1], mm = g.pts[Math.floor(g.pts.length / 2)];
+        const seite = Math.sign((b[0] - a[0]) * (mm[1] - a[1]) - (b[1] - a[1]) * (mm[0] - a[0])) || 1;
+        ziehen = { g, art: 'tunnelende', ende: gr.ende, alt: kopie(g), L: linienLaenge(g.pts), seite };
+      }
+      lw.setPointerCapture(e.pointerId); return;
+    }
   }
   let best = null, bd = 0.8;
   for (const g2 of plan.geraete) { const d = abstandPunktLinie(m, g2.pts); if (d < bd) { bd = d; best = g2; } }
@@ -162,6 +178,24 @@ lw.addEventListener('pointermove', e => {
     const dx = m[0] - z.start[0], dy = m[1] - z.start[1];
     g.pts = z.alt.pts.map(p => rd([p[0] + dx, p[1] + dy]));
     for (const k in z.alt.nrPos) g.nrPos[k] = rd([z.alt.nrPos[k][0] + dx, z.alt.nrPos[k][1] + dy]);
+  } else if (z.art === 'tunnelende') {
+    // anderes Ende bleibt, Länge bleibt; Biegung aus dem Abstand der Enden
+    const ap = z.alt.pts, fest = z.ende === 0 ? ap[ap.length - 1] : ap[0], altEnde = z.ende === 0 ? ap[0] : ap[ap.length - 1];
+    let P = rd(m), c = Math.hypot(P[0] - fest[0], P[1] - fest[1]);
+    if (c > z.L) { P = [fest[0] + (P[0] - fest[0]) / c * z.L, fest[1] + (P[1] - fest[1]) / c * z.L]; c = z.L; }
+    const r = Math.max(0.05, c / z.L);
+    let lo = 0, hi = 2 * Math.PI - 1e-3; // sin(t/2)/(t/2) = r lösen
+    for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2, f = Math.sin(mid / 2) / (mid / 2); if (f > r) lo = mid; else hi = mid; }
+    const grad = z.seite * (lo + hi) / 2 * 180 / Math.PI;
+    const sehne = z.ende === 0 ? [P, fest] : [fest, P];
+    g.pts = tunnelBogen(sehne, grad, z.L);
+    // Nummern am gezogenen Ende wandern mit
+    const neuEnde = z.ende === 0 ? g.pts[0] : g.pts[g.pts.length - 1];
+    for (const k in z.alt.nrPos) {
+      const q = z.alt.nrPos[k], amEnde = Math.hypot(q[0] - altEnde[0], q[1] - altEnde[1]) < Math.hypot(q[0] - fest[0], q[1] - fest[1]);
+      g.nrPos[k] = amEnde ? [q[0] + neuEnde[0] - altEnde[0], q[1] + neuEnde[1] - altEnde[1]].map(v => Math.round(v * 100) / 100) : [...q];
+    }
+    $('bearbBiegungW').textContent = `Biegung ${Math.round(Math.abs(grad))}°`;
   } else if (z.art === 'drehen') {
     const w = Math.atan2(m[1] - z.c[1], m[0] - z.c[0]) - Math.atan2(z.start[1] - z.c[1], z.start[0] - z.c[0]);
     const co = Math.cos(w), si = Math.sin(w), dreh = p => [z.c[0] + (p[0] - z.c[0]) * co - (p[1] - z.c[1]) * si, z.c[1] + (p[0] - z.c[0]) * si + (p[1] - z.c[1]) * co];
@@ -185,7 +219,7 @@ function bearbeitenAnzeigen() {
   $('bearbAnzahl').value = g.anzahl || (g.typ === 'slalom' ? 12 : 4);
   $('bearbTunnel').hidden = g.typ !== 'tunnel';
   if (g.typ === 'tunnel') {
-    const b = Math.round(tunnelBiegung(g.pts)); $('bearbBiegung').value = b; $('bearbBiegungW').textContent = `${b}°`;
+    $('bearbBiegungW').textContent = `Biegung ${Math.round(Math.abs(tunnelBiegung(g.pts)))}°`;
     $('bearbTunnelL').textContent = `Länge ${fmt(linienLaenge(g.pts))} m`;
   }
 }
@@ -200,8 +234,7 @@ function tunnelNeu(g, grad) {
   }
   g.pts = neu;
 }
-$('bearbBiegung').oninput = e => { const g = plan.geraete.find(g => g.id === auswahl); if (!g) return; tunnelNeu(g, +e.target.value); $('bearbBiegungW').textContent = `${e.target.value}°`; zeichne(); };
-$('bearbBiegung').onchange = () => aenderung(() => {});
+$('bearbSeite').onclick = () => aenderung(g => tunnelNeu(g, -tunnelBiegung(g.pts)));
 $('bearbGerade').onclick = () => aenderung(g => tunnelNeu(g, 0));
 function aenderung(fn) { const g = plan.geraete.find(g => g.id === auswahl); if (!g) return; fn(g); g.pruefen = false; speichern(); zeichne(); tabelle(); bearbeitenAnzeigen(); }
 $('bearbTyp').onchange = e => aenderung(g => { g.typ = e.target.value; normiere(g); });
