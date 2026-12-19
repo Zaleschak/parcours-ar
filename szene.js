@@ -2,7 +2,7 @@
 // Plan-Koordinaten: x = Meter nach rechts, y = Meter nach unten (im Plan).
 // 3D: X = x, Z = y, Y = Höhe. Ein Meter = eine Einheit.
 
-import { TYPEN, KONTAKT, linienLaenge, anlauf, MASSE, tunnelBiegung } from './erkennung.js?v=2026-12-19.10';
+import { TYPEN, KONTAKT, linienLaenge, anlauf, MASSE, tunnelBiegung } from './erkennung.js?v=2026-12-19.11';
 
 function mat(THREE, farbe, opacity = 0.9) {
   return new THREE.MeshBasicMaterial({ color: farbe, transparent: true, opacity, depthWrite: opacity >= 0.9 });
@@ -97,6 +97,40 @@ function planke(THREE, x1, y1, x2, y2, breite, kzA, kzE, mH, mK) {
 }
 const ROT = '#c62828', GELB = '#fdd835', ALU = '#c9ced6';
 
+// Schatten: Grundriss jedes Bauteils als dunkle, weiche Fläche knapp über dem Boden
+let schattenTex = null;
+function bauSchatten(THREE, wurzel) {
+  if (!schattenTex) {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const ctx = c.getContext('2d');
+    const gr = ctx.createRadialGradient(32, 32, 4, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, 64, 64); schattenTex = new THREE.CanvasTexture(c);
+  }
+  const g = new THREE.Group(), m = new THREE.MeshBasicMaterial({ map: schattenTex, transparent: true, depthWrite: false });
+  wurzel.updateMatrixWorld(true);
+  const q = new THREE.Quaternion(), ecke = new THREE.Vector3();
+  wurzel.traverse(n => {
+    if (!n.isMesh || n.userData.nummer) return;
+    n.geometry.computeBoundingBox(); const bb = n.geometry.boundingBox; n.getWorldQuaternion(q);
+    // Achse für die Ausrichtung: lokale x-Achse (oder z, falls x senkrecht steht), auf den Boden projiziert
+    let ax = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    if (Math.hypot(ax.x, ax.z) < 0.3) ax = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const yaw = Math.atan2(ax.z, ax.x), ux = Math.cos(yaw), uz = Math.sin(yaw);
+    let t0 = 1e9, t1 = -1e9, w0 = 1e9, w1 = -1e9;
+    for (let i = 0; i < 8; i++) {
+      ecke.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyMatrix4(n.matrixWorld);
+      const t = ecke.x * ux + ecke.z * uz, w = -ecke.x * uz + ecke.z * ux;
+      t0 = Math.min(t0, t); t1 = Math.max(t1, t); w0 = Math.min(w0, w); w1 = Math.max(w1, w);
+    }
+    if ((t1 - t0) * (w1 - w0) < 0.0004) return;
+    const tm = (t0 + t1) / 2, wm = (w0 + w1) / 2;
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), m);
+    sh.scale.set(t1 - t0 + 0.2, 1, w1 - w0 + 0.2); sh.rotation.y = -yaw;
+    sh.position.set(tm * ux - wm * uz, 0.006, tm * uz + wm * ux); sh.renderOrder = 1; sh.userData.schatten = true;
+    g.add(sh);
+  });
+  return g;
+}
+
 export function geraetText(g) {
   return g.nr && g.nr.length ? g.nr.join('/') : TYPEN[g.typ]?.name || '?';
 }
@@ -179,6 +213,8 @@ export function bauGeraet(THREE, g) {
     }
     wurzel.add(lg);
   }
+  // weicher Schatten am Boden: sonst wirken eingeblendete Geräte, als würden sie schweben
+  wurzel.add(bauSchatten(THREE, wurzel));
   // Nummern flach am Boden vor dem Gerät, auf der Anlaufseite (lesbar von dort, wo der Hund anläuft)
   let bodenNummern = 0;
   for (const n of g.nr || []) {
@@ -218,7 +254,7 @@ export function bauParcours(THREE, plan) {
 export function markiere(THREE, objekte, auswahlId, erledigt) {
   for (const [id, o] of objekte) {
     o.traverse(n => {
-      if (!n.isMesh || !n.material) return;
+      if (!n.isMesh || !n.material || n.userData.schatten) return;
       if (n.userData.orig === undefined) n.userData.orig = { c: n.material.color.getHex(), o: n.material.opacity };
       const { c, o: op } = n.userData.orig;
       if (id === auswahlId) { n.material.color.set('#ffeb3b'); n.material.opacity = Math.max(op, 0.85); }

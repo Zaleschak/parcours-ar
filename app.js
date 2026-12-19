@@ -1,6 +1,6 @@
-import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.10';
-import { findeRahmen, entzerre, helligkeitAusgleich } from './foto.js?v=2026-12-19.10';
-import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.10';
+import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.11';
+import { findeRahmen, entzerre, helligkeitAusgleich } from './foto.js?v=2026-12-19.11';
+import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.11';
 
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 let THREE = null;
@@ -495,7 +495,7 @@ async function starteAR() {
   const szene = new T.Scene(), kamera = new T.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 100);
 
   const session = await navigator.xr.requestSession('immersive-ar', {
-    requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: overlay },
+    requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'anchors'], domOverlay: { root: overlay },
   });
   await renderer.xr.setSession(session);
   overlay.classList.add('an');
@@ -511,6 +511,7 @@ async function starteAR() {
   const { gruppe, objekte, raster } = bauParcours(T, plan);
   gruppe.visible = false; szene.add(gruppe);
   const reihe = aufbauReihenfolge(plan);
+  let letzterTreffer = null, ankerA = null, ankerB = null, hoehe = 0, istAusgerichtet = false;
   let phase = 'A', pA = null, idx = Math.max(0, reihe.findIndex(g => !plan.erledigt.includes(g.id)));
 
   const meldung = t => { $('arMeldung').textContent = t; };
@@ -525,19 +526,28 @@ async function starteAR() {
   };
   const auswaehlen = () => { markiere(T, objekte, reihe[idx]?.id, new Set(plan.erledigt)); };
 
-  const punktSetzen = () => {
+  // Lage des Parcours aus den Punkten A und B (Welt) berechnen
+  const ausrichtung = (pa, pb) => {
+    const [ax, ay] = ref().A, [bx, by] = ref().B;
+    const th = Math.atan2(pb.z - pa.z, pb.x - pa.x) - Math.atan2(by - ay, bx - ax);
+    const c = Math.cos(th), s = Math.sin(th);
+    return { th, pos: new T.Vector3(pa.x - (c * ax - s * ay), (pa.y + pb.y) / 2 + hoehe, pa.z - (s * ax + c * ay)) };
+  };
+  let pB = null;
+  const punktSetzen = async () => {
     if (!ring.visible) { meldung('Noch kein Boden erkannt – Handy langsam über den Boden schwenken.'); return; }
     const p = new T.Vector3().setFromMatrixPosition(ring.matrix);
-    if (phase === 'A') { pA = p; markeA.position.copy(p).setY(p.y + 0.15); markeA.visible = true; phase = 'B'; phaseAnzeigen(); return; }
-    const pB = p; markeB.position.copy(p).setY(p.y + 0.15); markeB.visible = true;
+    // AR-Anker: ARCore korrigiert ihn beim Herumgehen mit, die Geräte bleiben am Boden
+    let anker = null;
+    try { if (letzterTreffer && letzterTreffer.createAnchor) anker = await letzterTreffer.createAnchor(); } catch { anker = null; }
+    if (phase === 'A') { pA = p; ankerA = anker; markeA.position.copy(p).setY(p.y + 0.15); markeA.visible = true; phase = 'B'; phaseAnzeigen(); return; }
+    pB = p; ankerB = anker; markeB.position.copy(p).setY(p.y + 0.15); markeB.visible = true;
+    const z = ausrichtung(pA, pB);
+    gruppe.rotation.set(0, -z.th, 0); gruppe.position.copy(z.pos);
+    gruppe.visible = true; istAusgerichtet = true; phase = 'fertig'; phaseAnzeigen(); auswaehlen();
     const [ax, ay] = ref().A, [bx, by] = ref().B;
-    const th = Math.atan2(pB.z - pA.z, pB.x - pA.x) - Math.atan2(by - ay, bx - ax);
-    const c = Math.cos(th), s = Math.sin(th);
-    gruppe.rotation.set(0, -th, 0);
-    gruppe.position.set(pA.x - (c * ax - s * ay), (pA.y + pB.y) / 2, pA.z - (s * ax + c * ay));
-    gruppe.visible = true; phase = 'fertig'; phaseAnzeigen(); auswaehlen();
     const gemessen = Math.hypot(pB.x - pA.x, pB.z - pA.z), soll = Math.hypot(bx - ax, by - ay);
-    meldung(`Ausgerichtet. A–B gemessen ${fmt(gemessen)} m, laut Plan ${fmt(soll)} m.` + (Math.abs(gemessen - soll) > 0.5 ? ' ⚠ Abweichung groß – Punkte prüfen und neu ausrichten.' : ''));
+    meldung(`Ausgerichtet${ankerA && ankerB ? ' (mit AR-Ankern)' : ''}. A–B gemessen ${fmt(gemessen)} m, laut Plan ${fmt(soll)} m.` + (Math.abs(gemessen - soll) > 0.5 ? ' ⚠ Abweichung groß – Punkte prüfen und neu ausrichten.' : ''));
   };
   knopf.onclick = punktSetzen;
   session.addEventListener('select', () => { if (phase !== 'fertig') punktSetzen(); });
@@ -552,16 +562,33 @@ async function starteAR() {
     auswaehlen();
   };
   $('arRaster').onclick = () => { raster.visible = !raster.visible; };
-  $('arNeu').onclick = () => { phase = 'A'; gruppe.visible = false; markeA.visible = markeB.visible = false; phaseAnzeigen(); };
+  $('arNeu').onclick = () => { phase = 'A'; istAusgerichtet = false; ankerA?.delete?.(); ankerB?.delete?.(); ankerA = ankerB = null; gruppe.visible = false; markeA.visible = markeB.visible = false; phaseAnzeigen(); };
+  // Bodenhöhe nachjustieren (2-cm-Schritte)
+  $('arHoch').onclick = () => { hoehe += 0.02; if (istAusgerichtet) gruppe.position.y += 0.02; meldung(`Boden ${hoehe >= 0 ? '+' : ''}${Math.round(hoehe * 100)} cm`); };
+  $('arTief').onclick = () => { hoehe -= 0.02; if (istAusgerichtet) gruppe.position.y -= 0.02; meldung(`Boden ${hoehe >= 0 ? '+' : ''}${Math.round(hoehe * 100)} cm`); };
   $('arEnde').onclick = () => session.end();
   phaseAnzeigen();
 
   const kamPos = new T.Vector3(), blick = new T.Vector3(), ziel = new T.Vector3();
   renderer.setAnimationLoop((zeit, frame) => {
     if (frame) {
+      const raum = renderer.xr.getReferenceSpace();
       const treffer = frame.getHitTestResults(trefferQuelle);
-      if (treffer.length) { const pose = treffer[0].getPose(renderer.xr.getReferenceSpace()); ring.visible = !!pose; if (pose) ring.matrix.fromArray(pose.transform.matrix); }
-      else ring.visible = false;
+      if (treffer.length) { letzterTreffer = treffer[0]; const pose = treffer[0].getPose(raum); ring.visible = !!pose; if (pose) ring.matrix.fromArray(pose.transform.matrix); }
+      else { ring.visible = false; letzterTreffer = null; }
+      // Anker nachführen: ARCore verschiebt sie, wenn es die Halle besser erkennt → Parcours weich mitziehen
+      if (istAusgerichtet && ankerA && ankerB && frame.trackedAnchors?.has(ankerA) && frame.trackedAnchors?.has(ankerB)) {
+        const qa = frame.getPose(ankerA.anchorSpace, raum), qb = frame.getPose(ankerB.anchorSpace, raum);
+        if (qa && qb) {
+          const va = new T.Vector3(qa.transform.position.x, qa.transform.position.y, qa.transform.position.z);
+          const vb = new T.Vector3(qb.transform.position.x, qb.transform.position.y, qb.transform.position.z);
+          const z = ausrichtung(va, vb);
+          gruppe.position.lerp(z.pos, 0.15);
+          let d = -z.th - gruppe.rotation.y; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+          gruppe.rotation.y += d * 0.15;
+          markeA.position.copy(va).setY(va.y + 0.15); markeB.position.copy(vb).setY(vb.y + 0.15);
+        }
+      }
     }
     if (phase === 'fertig' && reihe[idx]) {
       const g = reihe[idx], o = objekte.get(g.id), cam = renderer.xr.getCamera();
