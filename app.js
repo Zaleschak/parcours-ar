@@ -114,17 +114,6 @@ function zeichne() {
     ctx.fillStyle = g.pruefen ? '#ff9800' : (sel ? '#fbc02d' : 'rgba(0,0,0,.75)');
     ctx.fillRect(lx - tw / 2, ly - 9 * dpr, tw, 18 * dpr);
     ctx.fillStyle = sel && !g.pruefen ? '#000' : '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx, ly);
-    // Anlauf-Pfeile (Seite der Nummer)
-    for (const n of g.nr) {
-      const a = anlauf(g, n); if (!a) continue;
-      const v1 = v.zuC(a.von), v2 = v.zuC(a.nach), w = Math.atan2(v2[1] - v1[1], v2[0] - v1[0]), k = 9 * dpr;
-      for (const [farbe, breite] of [['#fff', 5 * dpr], [sel ? '#f57f17' : '#1b5e20', 2.5 * dpr]]) {
-        ctx.strokeStyle = farbe; ctx.lineWidth = breite; ctx.beginPath();
-        ctx.moveTo(v1[0], v1[1]); ctx.lineTo(v2[0], v2[1]);
-        ctx.moveTo(v2[0] - k * Math.cos(w - 0.5), v2[1] - k * Math.sin(w - 0.5)); ctx.lineTo(v2[0], v2[1]);
-        ctx.lineTo(v2[0] - k * Math.cos(w + 0.5), v2[1] - k * Math.sin(w + 0.5)); ctx.stroke();
-      }
-    }
     if (sel) {
       for (const p of pts) { ctx.fillStyle = '#ffeb3b'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(p[0], p[1], 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
       for (const n of g.nr) {

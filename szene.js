@@ -33,16 +33,22 @@ function box(THREE, m, sx, sy, sz, x, y, z) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); b.position.set(x, y, z); return b;
 }
 
-// flacher Pfeil am Boden von → nach (Plan-Meter)
-function bauPfeil(THREE, von, nach) {
-  const dx = nach[0] - von[0], dy = nach[1] - von[1], L = Math.hypot(dx, dy);
-  const kopf = Math.min(0.45, L * 0.4), schaft = 0.07, kb = 0.25;
-  const sh = new THREE.Shape();
-  sh.moveTo(0, -schaft); sh.lineTo(L - kopf, -schaft); sh.lineTo(L - kopf, -kb); sh.lineTo(L, 0);
-  sh.lineTo(L - kopf, kb); sh.lineTo(L - kopf, schaft); sh.lineTo(0, schaft); sh.closePath();
-  const geo = new THREE.ShapeGeometry(sh); geo.rotateX(Math.PI / 2);
-  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
-  m.position.set(von[0], 0.03, von[1]); m.rotation.y = -Math.atan2(dy, dx);
+// Nummernscheibe am Boden: 0,8 m vor dem Gerät, Oberkante der Schrift zeigt zum Gerät
+function bauBodenNummer(THREE, n, von, nach) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(128, 128, 120, 0, 7); ctx.fill();
+  ctx.lineWidth = 14; ctx.strokeStyle = '#111111'; ctx.stroke();
+  ctx.fillStyle = '#111111'; ctx.font = `bold ${n > 9 ? 130 : 160}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(n), 128, 140);
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4;
+  const geo = new THREE.PlaneGeometry(0.7, 0.7); geo.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+  const dx = nach[0] - von[0], dz = nach[1] - von[1], l = Math.hypot(dx, dz) || 1;
+  // Mittelpunkt 0,8 m vor dem Gerät (nach = 0,15–0,25 m vor dem Gerät)
+  m.position.set(nach[0] - dx / l * 0.55, 0.02, nach[1] - dz / l * 0.55);
+  m.rotation.y = Math.atan2(-dx, -dz);
+  m.renderOrder = 5; m.userData.nummer = true;
   return m;
 }
 
@@ -112,14 +118,10 @@ export function bauGeraet(THREE, g) {
   const label = beschriftung(THREE, geraetText(g));
   label.position.set(mitte[0], hoehe + 0.6, mitte[1]);
   wurzel.add(label);
-  // Anlauf-Pfeile am Boden: von der Seite, auf der die Nummer im Plan steht
+  // Nummern flach am Boden vor dem Gerät, auf der Anlaufseite (lesbar von dort, wo der Hund anläuft)
   for (const n of g.nr || []) {
     const a = anlauf(g, n); if (!a) continue;
-    const pfeil = bauPfeil(THREE, a.von, a.nach);
-    wurzel.add(pfeil);
-    const nl = beschriftung(THREE, String(n), '#ffeb3b');
-    nl.scale.set(0.6, 0.3, 1); nl.position.set(a.von[0], 0.35, a.von[1]);
-    wurzel.add(nl);
+    wurzel.add(bauBodenNummer(THREE, n, a.von, a.nach));
   }
   wurzel.userData = { id: g.id, mitte: new THREE.Vector3(mitte[0], 0, mitte[1]), label };
   return wurzel;
