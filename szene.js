@@ -115,14 +115,15 @@ export function bauGeraet(THREE, g) {
     }
     wurzel.add(lg);
   }
-  const label = beschriftung(THREE, geraetText(g));
-  label.position.set(mitte[0], hoehe + 0.6, mitte[1]);
-  wurzel.add(label);
   // Nummern flach am Boden vor dem Gerät, auf der Anlaufseite (lesbar von dort, wo der Hund anläuft)
+  let bodenNummern = 0;
   for (const n of g.nr || []) {
     const a = anlauf(g, n); if (!a) continue;
-    wurzel.add(bauBodenNummer(THREE, n, a.von, a.nach));
+    wurzel.add(bauBodenNummer(THREE, n, a.von, a.nach)); bodenNummern++;
   }
+  // Schild über dem Gerät nur, wenn es keine Bodennummer gibt (z. B. Gerät ohne Nummer)
+  let label = null;
+  if (!bodenNummern) { label = beschriftung(THREE, geraetText(g)); label.position.set(mitte[0], hoehe + 0.6, mitte[1]); wurzel.add(label); }
   wurzel.userData = { id: g.id, mitte: new THREE.Vector3(mitte[0], 0, mitte[1]), label };
   return wurzel;
 }
@@ -160,7 +161,7 @@ export function markiere(THREE, objekte, auswahlId, erledigt) {
       else if (erledigt.has(id)) { n.material.color.set('#66bb6a'); n.material.opacity = 0.35; }
       else { n.material.color.setHex(c); n.material.opacity = op; }
     });
-    o.userData.label.material.opacity = (erledigt.has(id) && id !== auswahlId) ? 0.4 : 1;
+    if (o.userData.label) o.userData.label.material.opacity = (erledigt.has(id) && id !== auswahlId) ? 0.4 : 1;
   }
 }
 
