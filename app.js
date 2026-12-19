@@ -1,5 +1,5 @@
-import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf } from './erkennung.js';
-import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js';
+import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf } from './erkennung.js?v=2026-12-19.4';
+import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.4';
 
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 let THREE = null;
