@@ -2,7 +2,7 @@
 // Plan-Koordinaten: x = Meter nach rechts, y = Meter nach unten (im Plan).
 // 3D: X = x, Z = y, Y = Höhe. Ein Meter = eine Einheit.
 
-import { TYPEN, KONTAKT, linienLaenge, anlauf, MASSE, tunnelBiegung } from './erkennung.js?v=2026-12-19.8';
+import { TYPEN, KONTAKT, linienLaenge, anlauf, MASSE, tunnelBiegung } from './erkennung.js?v=2026-12-19.9';
 
 function mat(THREE, farbe, opacity = 0.9) {
   return new THREE.MeshBasicMaterial({ color: farbe, transparent: true, opacity, depthWrite: opacity >= 0.9 });

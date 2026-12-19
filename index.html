@@ -57,6 +57,7 @@
   <section id="tab-plan">
     <div class="zeile">
       <label class="btn primaer">Plan-Bild laden<input type="file" id="dateiBild" accept="image/*" hidden></label>
+      <label class="btn primaer">📷 Foto aufnehmen<input type="file" id="dateiFoto" accept="image/*" capture="environment" hidden></label>
       <select id="planAuswahl" title="Gespeicherte Pläne"></select>
       <button id="btnLoeschen" title="Plan löschen">Löschen</button>
       <button id="btnExport">Export</button>
@@ -65,6 +66,16 @@
     <div class="zeile">
       <label>Name <input type="text" id="planName" size="32"></label>
       <span id="status" class="klein"></span>
+    </div>
+    <div id="fotoPanel" class="karte" hidden>
+      <h3>Foto entzerren</h3>
+      <p class="klein">Die vier gelben Punkte auf die Ecken des blauen Plan-Rahmens ziehen: 1 = links oben, 2 = rechts oben, 3 = rechts unten, 4 = links unten. Tipp: Plan möglichst flach und gerade von oben fotografieren, ohne Spiegelung.</p>
+      <canvas id="fotoLeinwand" style="width:100%;display:block;touch-action:none;background:#eee;border-radius:6px"></canvas>
+      <div class="zeile">
+        <span>Fläche im Plan:</span> <input type="number" id="fotoB" value="36" step="1"> × <input type="number" id="fotoH" value="17" step="1"> m
+        <button id="fotoLos" class="primaer">Entzerren &amp; erkennen</button>
+        <button id="fotoAbbruch">Abbrechen</button>
+      </div>
     </div>
     <div id="leinwandRahmen"><canvas id="leinwand"></canvas></div>
     <p class="klein">Farbige Linien = erkannte Geräte. Die Seite, auf der die Nummer steht, ist die Anlaufseite – in AR liegt die Nummer dort am Boden vor dem Gerät. Gerät antippen und ziehen = verschieben, blauer Griff ↻ = drehen (Größe bleibt fest), orange Nummern ziehen = Anlaufseite. Tunnel: gelbe Enden ziehen = biegen (Länge bleibt). Orange markiert = bitte prüfen.</p>
@@ -145,7 +156,7 @@
   <div class="zeile"><button id="vorschauZu">Schließen</button><span class="klein" style="color:#ddd">Ziehen = drehen, Mausrad/zwei Finger = Zoom</span></div>
 </div>
 
-<p class="klein" style="text-align:center;color:#999">Version 2026-12-19.8</p>
-<script type="module" src="app.js?v=2026-12-19.8"></script>
+<p class="klein" style="text-align:center;color:#999">Version 2026-12-19.9</p>
+<script type="module" src="app.js?v=2026-12-19.9"></script>
 </body>
 </html>

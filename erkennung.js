@@ -239,7 +239,8 @@ function zifferErkennen(get, w, h) {
 }
 
 // ---------- Hauptfunktion ----------
-export function erkennePlan(img) {
+// opt.rasterErsatz: {x0,y0,sx,sy,feldB,feldH} – wird genommen, wenn im Bild kein Raster gefunden wird (z. B. entzerrtes Foto)
+export function erkennePlan(img, opt = {}) {
   const W = img.width, H = img.height, D = img.data, N = W * H;
   const R = new Uint8Array(N), G = new Uint8Array(N), B = new Uint8Array(N);
   for (let i = 0, j = 0; i < N; i++, j += 4) { R[i] = D[j]; G[i] = D[j + 1]; B[i] = D[j + 2]; }
@@ -255,7 +256,8 @@ export function erkennePlan(img) {
     }
   }
   const gx = linienGruppen(colC, 0.4 * (y2 - y1)), gy = linienGruppen(rowC, 0.4 * (x2 - x1));
-  if (gx.length < 5 || gy.length < 3) throw new Error('Kein 1-m-Raster gefunden. Ist das ein SmarterAgility-Plan?');
+  const rasterOk = gx.length >= 5 && gy.length >= 3;
+  if (!rasterOk && !opt.rasterErsatz) throw new Error('Kein 1-m-Raster gefunden. Ist das ein SmarterAgility-Plan? Bei einem Kamerafoto bitte „Foto aufnehmen“ verwenden.');
   const dx = (a) => { const d = []; for (let i = 1; i < a.length; i++) d.push(a[i] - a[i - 1]); return median(d); };
   const kette = (a, s) => { // längste Folge mit gleichem Abstand
     let best = [], cur = [a[0]];
@@ -265,20 +267,27 @@ export function erkennePlan(img) {
     }
     return cur.length > best.length ? cur : best;
   };
-  const sx0 = dx(gx), sy0 = dx(gy);
-  gx.splice(0, gx.length, ...kette(gx, sx0)); gy.splice(0, gy.length, ...kette(gy, sy0));
-  const sx = dx(gx), sy = dx(gy), ppm = (sx + sy) / 2;
-  const x0 = gx[0] - sx, y0 = gy[0] - sy;
-  const feldB = Math.round((gx[gx.length - 1] - gx[0]) / sx) + 2;
-  const feldH = Math.round((gy[gy.length - 1] - gy[0]) / sy) + 2;
+  let sx, sy, x0, y0, feldB, feldH;
+  const re = opt.rasterErsatz;
+  if (rasterOk) {
+    const sx0 = dx(gx), sy0 = dx(gy);
+    gx.splice(0, gx.length, ...kette(gx, sx0)); gy.splice(0, gy.length, ...kette(gy, sy0));
+    sx = dx(gx); sy = dx(gy); x0 = gx[0] - sx; y0 = gy[0] - sy;
+    feldB = Math.round((gx[gx.length - 1] - gx[0]) / sx) + 2;
+    feldH = Math.round((gy[gy.length - 1] - gy[0]) / sy) + 2;
+    // Plausibilität beim entzerrten Foto: Rasterabstand muss zum Ersatzraster passen
+    if (re && (Math.abs(sx - re.sx) > re.sx * 0.15 || Math.abs(sy - re.sy) > re.sy * 0.15 || gx.length < 10)) ({ x0, y0, sx, sy, feldB, feldH } = re);
+  } else ({ x0, y0, sx, sy, feldB, feldH } = re);
+  const ppm = (sx + sy) / 2;
   const zuM = (px, py) => [(px - x0) / sx, (py - y0) / sy];
   const imFeld = (m, rand = 0.3) => m[0] > -2.5 && m[0] < feldB + 2.5 && m[1] > -rand && m[1] < feldH + rand;
 
-  // 2) Farbmasken
+  // 2) Farbmasken (bei Fotos sind dünne schwarze Linien durch Unschärfe heller)
+  const dunkelGrenze = re ? 150 : 100;
   const mDunkel = new Uint8Array(N), mRot = new Uint8Array(N), mBlau = new Uint8Array(N), mPunkt = new Uint8Array(N), mTinte = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
     const r = R[i], g = G[i], b = B[i], mx = Math.max(r, g, b), mn = Math.min(r, g, b), sat = mx - mn;
-    if (mx < 100 && sat < 40) mDunkel[i] = 1;
+    if (mx < dunkelGrenze && sat < 50) mDunkel[i] = 1;
     if (r > 140 && r - g > 60 && r - b > 50) mRot[i] = 1;
     if ((b > 200 && g > 170 && r < 205 && b - r > 40) || (b > 110 && r < 70 && g > 70 && g < 160 && b - g > 20)) mBlau[i] = 1;
     if (sat >= 25 && mx > 140 && !(r > g + 25)) mPunkt[i] = 1;
@@ -289,8 +298,8 @@ export function erkennePlan(img) {
     const fbPx = (feldB - 2) * sx, fhPx = (feldH - 2) * sy;
     const bc = new Int32Array(W), br = new Int32Array(H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (mBlau[y * W + x]) { bc[x]++; br[y]++; }
-    for (let x = 0; x < W; x++) if (bc[x] > 0.6 * fhPx) for (let y = 0; y < H; y++) mBlau[y * W + x] = 0;
-    for (let y = 0; y < H; y++) if (br[y] > 0.6 * fbPx) for (let x = 0; x < W; x++) mBlau[y * W + x] = 0;
+    for (let x = 0; x < W; x++) if (bc[x] > 0.4 * fhPx) for (let xx = Math.max(0, x - 2); xx <= Math.min(W - 1, x + 2); xx++) for (let y = 0; y < H; y++) mBlau[y * W + xx] = 0;
+    for (let y = 0; y < H; y++) if (br[y] > 0.4 * fbPx) for (let yy = Math.max(0, y - 2); yy <= Math.min(H - 1, y + 2); yy++) for (let x = 0; x < W; x++) mBlau[yy * W + x] = 0;
   }
 
   const geraete = [];
@@ -324,7 +333,7 @@ export function erkennePlan(img) {
       if (Bm / L > 0.5 && L < 1.1) continue; // Nummernkreis o. Ä.
       if (L >= 1.6 && L <= 3.2 && Bm < 0.5) neu('huerde', enden(a));
       else if (L >= 0.8 && L < 1.6 && Bm < 0.45) elemente.push({ mitte, u: [a.ux, a.uy], L });
-      else if (L >= 0.6) neu('unbekannt', enden(a));
+      else if (L >= 0.6 && L <= 4) neu('unbekannt', enden(a)); // längere dunkle Linien = Kästen/Rahmen
     }
     // Weitsprung-Elemente gruppieren
     const grp = elemente.map((_, i) => i);
@@ -391,8 +400,9 @@ export function erkennePlan(img) {
     };
     const stuecke = [];
     for (const c of comps) {
-      const m = zuM(...(() => { const a = hauptachse(c.pix, W); return [a.mx, a.my]; })());
+      const ha = hauptachse(c.pix, W), m = zuM(ha.mx, ha.my);
       if (!imFeld(m, 1)) continue;
+      if ((ha.wmax - ha.wmin) / ppm < 0.3) continue; // zu schmal für einen Tunnel (z. B. Rest der Rahmenlinie)
       let r1 = bfs(c.pix[0], c.id); for (const q of r1.besucht) dist[q] = -1;
       const a = r1.far; const r = bfs(a, c.id);
       const maxd = dist[r.far], nb = Math.max(2, Math.round(maxd / (0.35 * ppm)));
@@ -535,12 +545,14 @@ export function erkennePlan(img) {
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const ix = Math.round(k.cx) - rr + x, iy = Math.round(k.cy) - rr + y;
       if ((x - rr) ** 2 + (y - rr) ** 2 > rr * rr || ix < 0 || iy < 0 || ix >= W || iy >= H) continue;
-      const i = iy * W + ix, r = R[i], g = G[i], b = B[i], lum = (r + g + b) / 3, mx = Math.max(r, g, b), sat = mx - Math.min(r, g, b);
-      let v = 0;
-      if (sat < 60) v = Math.max(0, Math.min(1, (215 - lum) / 120));
-      else if (r - g > 60) v = Math.max(0, Math.min(1, (r - g - 40) / 120));
-      val[y * S + x] = v; if (v > 0.45) m[y * S + x] = 1;
+      const i = iy * W + ix, r = R[i], g = G[i], b = B[i], lum = (r + g + b) / 3;
+      val[y * S + x] = Math.max(255 - lum, (r - g) * 1.6); // Schwärze oder Rot
     }
+    // Schwelle je Kreis aus dem Kontrast (auch für blasse, unscharfe Fotos)
+    let vmax = 0, vmin = 1e9;
+    for (let q = 0; q < S * S; q++) { if (val[q] > vmax) vmax = val[q]; }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if ((x - rr) ** 2 + (y - rr) ** 2 <= rr * rr) vmin = Math.min(vmin, val[y * S + x]);
+    for (let q = 0; q < S * S; q++) { const v = vmax > vmin + 40 ? (val[q] - vmin) / (vmax - vmin) : 0; val[q] = v; if (v > 0.5) m[q] = 1; }
     const { comps } = komponenten(m, S, S, 1, 4);
     const ziffern = []; let randBeruehrt = false;
     for (const c of comps) {
@@ -549,7 +561,7 @@ export function erkennePlan(img) {
       for (const p of c.pix) { const x = p % S, y = (p / S) | 0; xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }
       const w = xmax - xmin + 1, h = ymax - ymin + 1;
       if (h < k.r * 0.45 || h > k.r * 1.3 || w > k.r * 1.1) continue;
-      const z = zifferErkennen((x, y) => val[(ymin + y) * S + xmin + x] > 0.45 ? 1 : 0, w, h);
+      const z = zifferErkennen((x, y) => val[(ymin + y) * S + xmin + x] > 0.5 ? 1 : 0, w, h);
       ziffern.push({ x: xmin, ...z });
     }
     if (randBeruehrt || !ziffern.length || ziffern.length > 2) continue;

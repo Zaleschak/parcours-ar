@@ -1,5 +1,6 @@
-import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.8';
-import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.8';
+import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.9';
+import { findeRahmen, entzerre, helligkeitAusgleich } from './foto.js?v=2026-12-19.9';
+import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.9';
 
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 let THREE = null;
@@ -50,14 +51,78 @@ async function bildLaden(datei) {
   await new Promise(r => setTimeout(r, 30));
   let erg;
   try { erg = erkennePlan(ctx.getImageData(0, 0, c.width, c.height)); }
-  catch (e) { status(e.message, true); return; }
-  let name = datei.name.replace(/\.[^.]+$/, '');
+  catch (e) {
+    // kein sauberes Raster: vermutlich ein Kamerafoto → Entzerren anbieten
+    status('Kein gerades Raster gefunden – bitte die Ecken des Plans setzen.', true);
+    fotoStart(img, datei.name.replace(/\.[^.]+$/, '')); return;
+  }
+  planAnlegen(datei.name.replace(/\.[^.]+$/, ''), erg, bildDaten, null);
+}
+
+function planAnlegen(name, erg, bildDaten, raster) {
   while (daten.plaene[name] && !confirm(`Plan „${name}“ gibt es schon. Überschreiben?`)) name += ' (neu)';
   const p = { name, feldB: erg.feldB, feldH: erg.feldH, bild: erg.bild, bildDaten, geraete: erg.geraete, ref: { A: [0, 0], B: [erg.feldB, 0] }, erledigt: [] };
+  if (raster) p.raster = raster;
   setzePlan(p); speichern(); planAuswahlFuellen();
   const offen = p.geraete.filter(g => g.pruefen).length;
   status(`${p.geraete.length} Geräte erkannt, Fläche ${p.feldB} × ${p.feldH} m.` + (offen ? ` ${offen} bitte prüfen (orange).` : ' Alles erkannt.'));
 }
+
+// ---------- Kamerafoto: Ecken setzen, entzerren ----------
+let foto = null;
+async function fotoLaden(datei) {
+  const url = await new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = err; r.readAsDataURL(datei); });
+  const img = new Image(); img.src = url; await img.decode();
+  const d = new Date(), z = n => String(n).padStart(2, '0');
+  fotoStart(img, `Foto ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}`);
+}
+function fotoStart(img, name) {
+  const f = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * f); c.height = Math.round(img.naturalHeight * f);
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0, c.width, c.height);
+  const daten = ctx.getImageData(0, 0, c.width, c.height);
+  foto = { c, daten, name, ecken: findeRahmen(daten) };
+  $('fotoPanel').hidden = false; zeichneFoto(); $('fotoPanel').scrollIntoView({ behavior: 'smooth' });
+}
+const fl = $('fotoLeinwand');
+function zeichneFoto() {
+  if (!foto) return;
+  const dpr = window.devicePixelRatio || 1;
+  fl.width = Math.round(fl.clientWidth * dpr) || 800; fl.height = Math.round(fl.width * foto.c.height / foto.c.width);
+  const k = fl.width / foto.c.width, ctx = fl.getContext('2d');
+  ctx.drawImage(foto.c, 0, 0, fl.width, fl.height);
+  ctx.strokeStyle = '#fdd835'; ctx.lineWidth = 3 * dpr; ctx.beginPath();
+  foto.ecken.forEach((p, i) => i ? ctx.lineTo(p[0] * k, p[1] * k) : ctx.moveTo(p[0] * k, p[1] * k)); ctx.closePath(); ctx.stroke();
+  foto.ecken.forEach((p, i) => {
+    ctx.fillStyle = '#fdd835'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.arc(p[0] * k, p[1] * k, 14 * dpr, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#000'; ctx.font = `bold ${14 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), p[0] * k, p[1] * k);
+  });
+}
+let fotoZiehen = -1;
+const fotoPos = e => { const r = fl.getBoundingClientRect(), k = foto.c.width / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
+fl.addEventListener('pointerdown', e => {
+  if (!foto) return; const [x, y] = fotoPos(e), r = fl.getBoundingClientRect(), tol = 40 * foto.c.width / r.width;
+  let bi = -1, bd = tol; foto.ecken.forEach((p, i) => { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; bi = i; } });
+  if (bi >= 0) { fotoZiehen = bi; fl.setPointerCapture(e.pointerId); }
+});
+fl.addEventListener('pointermove', e => { if (fotoZiehen < 0) return; foto.ecken[fotoZiehen] = fotoPos(e); zeichneFoto(); });
+fl.addEventListener('pointerup', () => { fotoZiehen = -1; });
+window.addEventListener('resize', zeichneFoto);
+$('dateiFoto').onchange = e => { const f = e.target.files[0]; if (f) fotoLaden(f); e.target.value = ''; };
+$('fotoAbbruch').onclick = () => { foto = null; $('fotoPanel').hidden = true; };
+$('fotoLos').onclick = async () => {
+  if (!foto) return;
+  status('Entzerre und erkenne …'); await new Promise(r => setTimeout(r, 30));
+  const B = Math.max(10, +$('fotoB').value || 36), H = Math.max(5, +$('fotoH').value || 17);
+  const { bild, raster } = entzerre(foto.daten, foto.ecken, B, H);
+  helligkeitAusgleich(bild);
+  const c = document.createElement('canvas'); c.width = bild.width; c.height = bild.height; c.getContext('2d').putImageData(bild, 0, 0);
+  let erg;
+  try { erg = erkennePlan(bild, { rasterErsatz: raster }); }
+  catch (e) { status(e.message, true); return; }
+  const name = foto.name; foto = null; $('fotoPanel').hidden = true;
+  planAnlegen(name, erg, c.toDataURL('image/jpeg', 0.9), raster);
+};
 
 async function neuErkennen() {
   if (!plan?.bildDaten) return status('Kein Bild gespeichert.', true);
@@ -65,7 +130,7 @@ async function neuErkennen() {
   const img = new Image(); img.src = plan.bildDaten; await img.decode();
   const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
   const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
-  const erg = erkennePlan(ctx.getImageData(0, 0, c.width, c.height));
+  const erg = erkennePlan(ctx.getImageData(0, 0, c.width, c.height), plan.raster ? { rasterErsatz: plan.raster } : {});
   Object.assign(plan, { feldB: erg.feldB, feldH: erg.feldH, bild: erg.bild, geraete: erg.geraete, erledigt: [] });
   setzePlan(plan); speichern(); status(`${plan.geraete.length} Geräte erkannt.`);
 }
