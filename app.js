@@ -1,5 +1,5 @@
-import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf } from './erkennung.js?v=2026-12-19.4';
-import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.4';
+import { erkennePlan, TYPEN, KONTAKT, LAENGS, linienLaenge, abstandPunktLinie, anlauf, normiere, tunnelBiegung, tunnelBogen } from './erkennung.js?v=2026-12-19.5';
+import { bauParcours, markiere, aufbauReihenfolge, hinweis, geraetText } from './szene.js?v=2026-12-19.5';
 
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 let THREE = null;
@@ -115,7 +115,9 @@ function zeichne() {
     ctx.fillRect(lx - tw / 2, ly - 9 * dpr, tw, 18 * dpr);
     ctx.fillStyle = sel && !g.pruefen ? '#000' : '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, lx, ly);
     if (sel) {
-      for (const p of pts) { ctx.fillStyle = '#ffeb3b'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(p[0], p[1], 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
+      const dg = v.zuC(drehGriff(g));
+      ctx.fillStyle = '#42a5f5'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(dg[0], dg[1], 10 * dpr, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = `bold ${13 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('↻', dg[0], dg[1] + dpr);
       for (const n of g.nr) {
         const q = g.nrPos?.[n]; if (!q) continue; const c = v.zuC(q);
         ctx.fillStyle = '#ff9800'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(c[0], c[1], 11 * dpr, 0, 7); ctx.fill(); ctx.stroke();
@@ -128,30 +130,47 @@ window.addEventListener('resize', zeichne);
 
 let ziehen = null;
 function zeigerPos(e) { const r = lw.getBoundingClientRect(); return [(e.clientX - r.left) * lw.width / r.width, (e.clientY - r.top) * lw.height / r.height]; }
+function mitteVon(g) { const a = g.pts[0], b = g.pts[g.pts.length - 1]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
+// Drehgriff: 0,6 m hinter dem Ende des Geräts
+function drehGriff(g) {
+  const b = g.pts[g.pts.length - 1], a = g.pts[g.pts.length - 2], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  return [b[0] + (b[0] - a[0]) / l * 0.6, b[1] + (b[1] - a[1]) / l * 0.6];
+}
+const kopie = g => ({ pts: g.pts.map(p => [...p]), nrPos: Object.fromEntries(Object.entries(g.nrPos || {}).map(([k, p]) => [k, [...p]])) });
 lw.addEventListener('pointerdown', e => {
   if (!plan) return;
-  const v = ansicht(), [x, y] = zeigerPos(e), dpr = window.devicePixelRatio || 1;
-  const g = plan.geraete.find(g => g.id === auswahl);
+  const v = ansicht(), [x, y] = zeigerPos(e), dpr = window.devicePixelRatio || 1, m = v.zuM(x, y);
+  const nah = (q, r = 22) => { const c = v.zuC(q); return Math.hypot(c[0] - x, c[1] - y) < r * dpr; };
+  let g = plan.geraete.find(g => g.id === auswahl);
   if (g) {
-    let bi = -1, bd = 22 * dpr;
-    let bn = null;
-    g.pts.forEach((p, i) => { const c = v.zuC(p), d = Math.hypot(c[0] - x, c[1] - y); if (d < bd) { bd = d; bi = i; } });
-    for (const n of g.nr) { const q = g.nrPos?.[n]; if (!q) continue; const c = v.zuC(q), d = Math.hypot(c[0] - x, c[1] - y); if (d < bd) { bd = d; bn = n; } }
-    if (bn !== null) { ziehen = { g, n: bn }; lw.setPointerCapture(e.pointerId); return; }
-    if (bi >= 0) { ziehen = { g, i: bi }; lw.setPointerCapture(e.pointerId); return; }
+    const n = g.nr.find(n => g.nrPos?.[n] && nah(g.nrPos[n]));
+    if (n !== undefined) { ziehen = { g, art: 'nummer', n }; lw.setPointerCapture(e.pointerId); return; }
+    if (nah(drehGriff(g))) { ziehen = { g, art: 'drehen', start: m, c: mitteVon(g), alt: kopie(g) }; lw.setPointerCapture(e.pointerId); return; }
   }
-  const m = v.zuM(x, y); let best = null, bd = 0.8;
+  let best = null, bd = 0.8;
   for (const g2 of plan.geraete) { const d = abstandPunktLinie(m, g2.pts); if (d < bd) { bd = d; best = g2; } }
-  waehle(best ? best.id : null);
+  if (!best) { waehle(null); return; }
+  if (best.id !== auswahl) waehle(best.id);
+  ziehen = { g: best, art: 'schieben', start: m, alt: kopie(best) }; lw.setPointerCapture(e.pointerId);
 });
 lw.addEventListener('pointermove', e => {
   if (!ziehen) return;
-  const v = ansicht(), [x, y] = zeigerPos(e), m = v.zuM(x, y);
-  const q = [Math.round(m[0] * 20) / 20, Math.round(m[1] * 20) / 20];
-  if (ziehen.n !== undefined) ziehen.g.nrPos[ziehen.n] = q; else ziehen.g.pts[ziehen.i] = q;
+  const v = ansicht(), [x, y] = zeigerPos(e), m = v.zuM(x, y), z = ziehen, g = z.g;
+  const rd = q => [Math.round(q[0] * 20) / 20, Math.round(q[1] * 20) / 20];
+  if (z.art === 'nummer') g.nrPos[z.n] = rd(m);
+  else if (z.art === 'schieben') {
+    const dx = m[0] - z.start[0], dy = m[1] - z.start[1];
+    g.pts = z.alt.pts.map(p => rd([p[0] + dx, p[1] + dy]));
+    for (const k in z.alt.nrPos) g.nrPos[k] = rd([z.alt.nrPos[k][0] + dx, z.alt.nrPos[k][1] + dy]);
+  } else if (z.art === 'drehen') {
+    const w = Math.atan2(m[1] - z.c[1], m[0] - z.c[0]) - Math.atan2(z.start[1] - z.c[1], z.start[0] - z.c[0]);
+    const co = Math.cos(w), si = Math.sin(w), dreh = p => [z.c[0] + (p[0] - z.c[0]) * co - (p[1] - z.c[1]) * si, z.c[1] + (p[0] - z.c[0]) * si + (p[1] - z.c[1]) * co];
+    g.pts = z.alt.pts.map(p => dreh(p).map(q => Math.round(q * 100) / 100));
+    for (const k in z.alt.nrPos) g.nrPos[k] = dreh(z.alt.nrPos[k]).map(q => Math.round(q * 100) / 100);
+  }
   zeichne();
 });
-lw.addEventListener('pointerup', () => { if (ziehen) { ziehen.g.pruefen = false; ziehen = null; speichern(); tabelle(); } });
+lw.addEventListener('pointerup', () => { if (ziehen) { const bewegt = ziehen.art !== 'schieben' || JSON.stringify(ziehen.alt.pts) !== JSON.stringify(ziehen.g.pts); if (bewegt) ziehen.g.pruefen = false; ziehen = null; speichern(); tabelle(); } });
 
 function waehle(id) { auswahl = id; zeichne(); tabelle(); bearbeitenAnzeigen(); }
 
@@ -164,9 +183,28 @@ function bearbeitenAnzeigen() {
   $('bearbTyp').value = g.typ; $('bearbNr').value = g.nr.join(', ');
   $('bearbAnzahlL').hidden = !(g.typ === 'slalom' || g.typ === 'weitsprung');
   $('bearbAnzahl').value = g.anzahl || (g.typ === 'slalom' ? 12 : 4);
+  $('bearbTunnel').hidden = g.typ !== 'tunnel';
+  if (g.typ === 'tunnel') {
+    const b = Math.round(tunnelBiegung(g.pts)); $('bearbBiegung').value = b; $('bearbBiegungW').textContent = `${b}°`;
+    $('bearbTunnelL').textContent = `Länge ${fmt(linienLaenge(g.pts))} m`;
+  }
 }
+// Tunnel biegen: Länge bleibt, Nummern wandern mit den Enden mit
+function tunnelNeu(g, grad) {
+  const L = linienLaenge(g.pts), a0 = g.pts[0], b0 = g.pts[g.pts.length - 1];
+  const neu = tunnelBogen(g.pts, grad, L), a1 = neu[0], b1 = neu[neu.length - 1];
+  for (const k in g.nrPos || {}) {
+    const p = g.nrPos[k], amA = Math.hypot(p[0] - a0[0], p[1] - a0[1]) <= Math.hypot(p[0] - b0[0], p[1] - b0[1]);
+    const [o, n] = amA ? [a0, a1] : [b0, b1];
+    g.nrPos[k] = [Math.round((p[0] + n[0] - o[0]) * 100) / 100, Math.round((p[1] + n[1] - o[1]) * 100) / 100];
+  }
+  g.pts = neu;
+}
+$('bearbBiegung').oninput = e => { const g = plan.geraete.find(g => g.id === auswahl); if (!g) return; tunnelNeu(g, +e.target.value); $('bearbBiegungW').textContent = `${e.target.value}°`; zeichne(); };
+$('bearbBiegung').onchange = () => aenderung(() => {});
+$('bearbGerade').onclick = () => aenderung(g => tunnelNeu(g, 0));
 function aenderung(fn) { const g = plan.geraete.find(g => g.id === auswahl); if (!g) return; fn(g); g.pruefen = false; speichern(); zeichne(); tabelle(); bearbeitenAnzeigen(); }
-$('bearbTyp').onchange = e => aenderung(g => { g.typ = e.target.value; if (g.typ === 'tunnel' && g.pts.length < 2) g.pts.push([g.pts[0][0] + 3, g.pts[0][1]]); });
+$('bearbTyp').onchange = e => aenderung(g => { g.typ = e.target.value; normiere(g); });
 $('bearbNr').onchange = e => aenderung(g => {
   g.nr = e.target.value.split(/[^0-9]+/).filter(Boolean).map(Number).sort((a, b) => a - b);
   g.nrPos = g.nrPos || {};
@@ -179,7 +217,7 @@ $('bearbNr').onchange = e => aenderung(g => {
       : [(a[0] + b[0]) / 2 + nx * (i % 2 ? -1 : 1), (a[1] + b[1]) / 2 + ny * (i % 2 ? -1 : 1)];
   });
 });
-$('bearbAnzahl').onchange = e => aenderung(g => { g.anzahl = Math.max(2, +e.target.value || 2); });
+$('bearbAnzahl').onchange = e => aenderung(g => { g.anzahl = Math.max(2, +e.target.value || 2); normiere(g); });
 // Richtung umdrehen: Nummern auf die andere Seite bzw. ans andere Ende spiegeln
 $('bearbUmdrehen').onclick = () => aenderung(g => {
   const a = g.pts[0], b = g.pts[g.pts.length - 1], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;

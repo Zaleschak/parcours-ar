@@ -18,6 +18,47 @@ export const KONTAKT = new Set(['awand', 'steg', 'wippe']);
 // Geräte, die entlang ihrer Achse durchlaufen werden (Nummer steht am Einlauf-Ende)
 export const LAENGS = new Set(['awand', 'steg', 'wippe', 'tunnel', 'weitsprung', 'slalom', 'tisch']);
 
+// Feste Gerätegrößen im Plan (Meter, Länge der Achse). Annahme nach üblichen Maßen, Stand 19.12.2026 – bei Bedarf anpassen.
+export const STANDARD = { huerde: 2.2, wippe: 3.65, awand: 4.3, steg: 10.8, tisch: 0.9, reifen: 2.0, mauer: 2.0 };
+export const SLALOM_ABSTAND = 0.6;
+export function standardLaenge(g) {
+  if (g.typ === 'slalom') return ((g.anzahl || 12) - 1) * SLALOM_ABSTAND;
+  return STANDARD[g.typ];
+}
+// Gerät auf feste Länge bringen (Mitte und Richtung bleiben)
+export function normiere(g) {
+  if (g.typ === 'tunnel') return;
+  const L = standardLaenge(g); if (!L || !g.pts || g.pts.length < 2) return;
+  const a = g.pts[0], b = g.pts[g.pts.length - 1], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+  let ux = b[0] - a[0], uy = b[1] - a[1]; const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
+  g.pts = [[r2(mx - ux * L / 2), r2(my - uy * L / 2)], [r2(mx + ux * L / 2), r2(my + uy * L / 2)]];
+}
+// Tunnel: Biegung (Grad, Summe der Richtungsänderung) aus den Punkten
+export function tunnelBiegung(pts) {
+  let s = 0;
+  for (let i = 2; i < pts.length; i++) {
+    const a1 = Math.atan2(pts[i - 1][1] - pts[i - 2][1], pts[i - 1][0] - pts[i - 2][0]);
+    const a2 = Math.atan2(pts[i][1] - pts[i - 1][1], pts[i][0] - pts[i - 1][0]);
+    let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; s += d;
+  }
+  // Knicke liegen zwischen den Segmenten: auf die ganze Länge hochrechnen
+  return pts.length > 2 ? s * 180 / Math.PI * (pts.length - 1) / (pts.length - 2) : 0;
+}
+// Tunnel als Kreisbogen mit Länge L und Biegung grad neu aufbauen; Mitte der Sehne und Richtung bleiben
+export function tunnelBogen(pts, grad, L) {
+  const a = pts[0], b = pts[pts.length - 1], M = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const rw = Math.atan2(b[1] - a[1], b[0] - a[0]), th = grad * Math.PI / 180, n = 12, out = [];
+  const R = Math.abs(th) < 1e-3 ? 0 : L / th, c = R ? 2 * R * Math.sin(th / 2) : L;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, phi = -th / 2 + th * t;
+    const x = R ? R * (Math.sin(phi) + Math.sin(th / 2)) : L * t;
+    const y = R ? R * (-Math.cos(phi) + Math.cos(th / 2)) : 0;
+    const lx = x - c / 2, ly = y;
+    out.push([r2(M[0] + lx * Math.cos(rw) - ly * Math.sin(rw)), r2(M[1] + lx * Math.sin(rw) + ly * Math.cos(rw))]);
+  }
+  return out;
+}
+
 const RICHTUNG = ['rechts', 'rechts unten', 'unten', 'links unten', 'links', 'links oben', 'oben', 'rechts oben'];
 export function richtungsName(vx, vy) {
   const a = Math.atan2(vy, vx); // Plan: y nach unten
@@ -512,6 +553,7 @@ export function erkennePlan(img) {
       if (Math.hypot(p[0] - b[0], p[1] - b[1]) < Math.hypot(p[0] - a[0], p[1] - a[1])) g.pts.reverse();
     }
     if (!g.nr.length || g.typ === 'unbekannt') g.pruefen = true;
+    normiere(g);
   });
 
   // IDs vergeben, "unter"-Verweise in IDs umwandeln
