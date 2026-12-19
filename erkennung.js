@@ -18,9 +18,30 @@ export const KONTAKT = new Set(['awand', 'steg', 'wippe']);
 // Geräte, die entlang ihrer Achse durchlaufen werden (Nummer steht am Einlauf-Ende)
 export const LAENGS = new Set(['awand', 'steg', 'wippe', 'tunnel', 'weitsprung', 'slalom', 'tisch']);
 
-// Feste Gerätegrößen im Plan (Meter, Länge der Achse). Annahme nach üblichen Maßen, Stand 19.12.2026 – bei Bedarf anpassen.
-export const STANDARD = { huerde: 2.2, wippe: 3.65, awand: 4.3, steg: 10.8, tisch: 0.9, reifen: 2.0, mauer: 2.0 };
-export const SLALOM_ABSTAND = 0.6;
+// Gerätemaße nach ÖKV-Agility-Reglement 2026, Kap. 6 (Mittelwerte der erlaubten Bereiche, Stand 19.12.2026).
+export const MASSE = {
+  huerde: { fluegelB: 0.45, fluegelInnen: 0.9, fluegelAussen: 0.6, staenderH: 1.15, stangeH: 0.55, stangeD: 0.04, unten: 0.08, fussL: 0.5 },
+  awand: { rampe: 2.7, hoehe: 1.7, breite: 1.0, kz: 1.06 },
+  steg: { element: 3.7, hoehe: 1.25, breite: 0.3, kz: 0.9 },
+  wippe: { laenge: 3.7, kipp: 0.6, breite: 0.3, kz: 0.9 },
+  slalom: { lichte: 0.6, hoehe: 1.1, d: 0.04 },
+  tunnel: { d: 0.6, minL: 3, maxL: 6 },
+  reifen: { oeffnung: 0.55, breite: 0.1, mitteH: 0.8, ausleger: 1.3 },
+  mauer: { breite: 1.25, dicke: 0.2, hoehe: 0.55, turmH: 1.1, turm: 0.3 },
+  weitsprung: { tiefe: 0.15, hoeheVon: 0.15, hoeheBis: 0.28, breiteVon: 1.2, breiteBis: 1.5, stangeH: 1.25 },
+};
+const M_ = MASSE;
+// Länge der Grundfläche im Plan (Meter) aus den echten Maßen
+export const STANDARD = {
+  huerde: 2.2,
+  awand: 2 * Math.sqrt(M_.awand.rampe ** 2 - M_.awand.hoehe ** 2),
+  steg: 2 * Math.sqrt(M_.steg.element ** 2 - M_.steg.hoehe ** 2) + M_.steg.element,
+  wippe: 2 * Math.sqrt((M_.wippe.laenge / 2) ** 2 - M_.wippe.kipp ** 2),
+  reifen: M_.reifen.ausleger,
+  mauer: M_.mauer.breite + 2 * M_.mauer.turm,
+  tisch: 0.9,
+};
+export const SLALOM_ABSTAND = M_.slalom.lichte + M_.slalom.d; // Mitte zu Mitte
 export function standardLaenge(g) {
   if (g.typ === 'slalom') return ((g.anzahl || 12) - 1) * SLALOM_ABSTAND;
   return STANDARD[g.typ];
@@ -416,6 +437,11 @@ export function erkennePlan(img) {
       for (let k = 1; k < kette.length - 1; k++) { const l = duenn[duenn.length - 1]; if (Math.hypot(kette[k][0] - l[0], kette[k][1] - l[1]) >= 0.5) duenn.push(kette[k]); }
       duenn.push(kette[kette.length - 1]);
       if (linienLaenge(duenn) < 1) continue;
+      { // auf volle Tunnellänge 3–6 m skalieren (um die Mitte)
+        const L0 = linienLaenge(duenn), Lz = Math.min(MASSE.tunnel.maxL, Math.max(MASSE.tunnel.minL, Math.round(L0)));
+        const cx = duenn.reduce((a, q) => a + q[0], 0) / duenn.length, cy = duenn.reduce((a, q) => a + q[1], 0) / duenn.length, f = Lz / L0;
+        for (const q of duenn) { q[0] = cx + (q[0] - cx) * f; q[1] = cy + (q[1] - cy) * f; }
+      }
       const t = { typ: 'tunnel', pts: duenn.map(p => [r2(p[0]), r2(p[1])]), nr: [] };
       // liegt der Tunnel unter einem Kontaktgerät?
       for (const r of kontaktRechtecke) {
